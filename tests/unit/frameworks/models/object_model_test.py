@@ -27,8 +27,8 @@ from tbp.monty.frameworks.models.object_model import (
 )
 from tbp.monty.frameworks.utils.spatial_arithmetics import check_orthonormal
 from tbp.monty.geometry import OrientationMatrix, Rotation, SurfacePoseVectors
-from tests.matchers import ArrayEqual
 from tbp.monty.math import DEFAULT_TOLERANCE
+from tests.matchers import ArrayEqual
 
 
 class ObjectModelTest(unittest.TestCase):
@@ -423,7 +423,11 @@ class GridObjectModelLMFeaturesTest(unittest.TestCase):
         self, locations_rel_model: npt.NDArray[np.float64]
     ) -> None:
         model = GridObjectModel(
-            "test_model", max_nodes=10, max_size=10, num_voxels_per_dim=10
+            "test_model",
+            max_nodes=10,
+            max_size=10,
+            num_voxels_per_dim=10,
+            pose_vector_type=OrientationMatrix,
         )
         model.build_model(
             self.LOCATIONS,
@@ -449,6 +453,8 @@ class GridObjectModelLMFeaturesTest(unittest.TestCase):
                 atol=DEFAULT_TOLERANCE,
                 err_msg=f"location_rel_model observed at {location} should be "
                 "stored at the node built from that location.",
+            )
+
 
 class GridObjectModelPoseVectorMeanTest(unittest.TestCase):
     def setUp(self) -> None:

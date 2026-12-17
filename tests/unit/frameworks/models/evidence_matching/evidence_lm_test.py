@@ -929,6 +929,7 @@ class EvidenceLMTopDownTest(BaseGraphTest):
             max_nodes=graph_lm.graph_memory.max_nodes_per_graph,
             max_size=graph_lm.graph_memory.max_graph_size,
             num_voxels_per_dim=graph_lm.graph_memory.num_model_voxels_per_dim,
+            pose_vector_type=OrientationMatrix,
         )
 
         node_locations = graph_lm.graph_memory.get_graph(
