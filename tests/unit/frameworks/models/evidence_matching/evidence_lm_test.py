@@ -1229,6 +1229,7 @@ class GetOutputTest(unittest.TestCase):
     ) -> None:
         get_current_mlh_mock.return_value = {
             "graph_id": "mug",
+            "location": np.zeros(3),
             "rotation": Rotation.identity(),
         }
         mlh_on_model_mock.return_value = True
@@ -1264,6 +1265,7 @@ class GetOutputTest(unittest.TestCase):
     ) -> None:
         get_current_mlh_mock.return_value = {
             "graph_id": "mug",
+            "location": np.zeros(3),
             "rotation": Rotation.identity(),
         }
         mlh_on_model_mock.return_value = gating_case.mlh_on_model
