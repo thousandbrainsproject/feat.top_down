@@ -20,7 +20,6 @@ import torch
 from tbp.monty import telemetry
 from tbp.monty.cmp import AttentionRegion, Goal, Message, location_mean
 from tbp.monty.context import RuntimeContext
-from tbp.monty.experiment.match_criteria import MatchCriterion
 from tbp.monty.experiment.primary_target import PrimaryTarget
 from tbp.monty.experiment.recognition_status import (
     RecognitionConclusion,
@@ -40,7 +39,7 @@ from tbp.monty.frameworks.models.object_model import GraphObjectModel
 from tbp.monty.frameworks.utils.spatial_arithmetics import (
     apply_rf_transform_to_points,
 )
-from tbp.monty.geometry import Rotation
+from tbp.monty.geometry import OrientationMatrix, Rotation, SurfacePoseVectors
 from tbp.monty.memento import Memento
 from tbp.monty.runtime import is_location_only_step
 from tbp.monty.telemetry.schemas import TelemetryEvent
@@ -53,8 +52,6 @@ telemeter = telemetry.getTelemeter(__name__)
 
 class MontyForGraphMatching(MontyBase):
     """General Monty model for recognizing objects using graphs."""
-
-    _match_criterion: MatchCriterion
 
     def __init__(self, *args, **kwargs):
         """Initialize and reset LM."""
@@ -117,8 +114,8 @@ class MontyForGraphMatching(MontyBase):
         # Otherwise return False
         return False
 
-    def deal_with_time_out(self, global_time_out: bool = True) -> None:
-        self._set_time_outs(global_time_out=global_time_out)
+    def deal_with_time_out(self) -> None:
+        self._set_time_outs()
 
     # ------------------ Logging & Saving ----------------------
     def load_state_dict_from_parallel(self, parallel_dirs, save=False):
@@ -398,26 +395,13 @@ class MontyForGraphMatching(MontyBase):
         # Add logging information : TODO use the buffer to log this appropriately
         lm.stepwise_targets_list.append(lm.stepwise_target_object)
 
-    def _set_time_outs(self, global_time_out: bool = False) -> None:
-        """Set terminal state of LMs that are not done yet to time_out.
-
-        Args:
-            global_time_out: If True, set Monty state to done so we don't go into
-                exploration mode anymore (if we timed out we didn't recognize an object
-                so exploration makes no sense since we won't add anything to memory).
-                This is set to False, if Monty didn't reach a global time out (exceeded
-                max_steps) but instead, the match criterion was satisfied by the LMs
-                that recognized an object. Then the other LMs will be set to time_out,
-                but we still want to explore.
-        """
+    def _set_time_outs(self) -> None:
+        """Set terminal state of LMs that are not done yet to time_out."""
         # Don't set LM states to time out if we were in exploratory mode
         if self.step_type != "exploratory_step":
             for lm in self.learning_modules:
                 if lm.terminal_state is None:
                     lm.terminal_state = "time_out"
-        if global_time_out:
-            # Don't go into exploratory mode if we timed out
-            self._is_done = True
 
 
 class GraphLM(LearningModule):
@@ -939,19 +923,23 @@ class GraphLM(LearningModule):
         # QUESTION: Should this actually be something handled in LMs?
         raise NotImplementedError("Need to implement way to update memory hypotheses")
 
-    def _update_memory(self):
+    def _update_memory(self) -> None:
         """Give all infos to graph_memory.update_memory to determine how to update."""
         if self.detected_object is None:
             logger.info("no match found in time, not updating memory")
             return
-        args = self.buffer.get_infos_for_graph_update()
-        args["graph_id"] = self.detected_object
-        args["object_rotation"] = self.detected_rotation_r
-        if args["object_rotation"] is not None:
-            # TODO: find a solution that makes it more obvious when rotation is rel
-            # the model or rel environment.
-            args["object_rotation"] = args["object_rotation"].inv()
-        self.graph_memory.update_memory(**args)
+
+        self.graph_memory.update_memory(
+            locations=self.buffer.get_all_locations_on_object(),
+            features=self.buffer.get_all_features_on_object(),
+            graph_id=self.detected_object,
+            object_location_rel_body=self.buffer.stats["detected_location_rel_body"],
+            location_rel_model=self.buffer.stats["detected_location_on_model"],
+            object_rotation=self.detected_rotation_r.inv()
+            if self.detected_rotation_r is not None
+            else None,
+            pose_vector_types=self.buffer.pose_vector_types,
+        )
 
     def _update_target_graph_mapping(self, detected_object, target_object):
         """Update dicts that keep track which graphs were built from which objects."""
@@ -1059,6 +1047,8 @@ class GraphMemory(LMMemory):
     Subclasses are DisplacementGraphMemory, FeatureGraphMemory and EvidenceGraphMemory.
     """
 
+    pose_vector_types: dict[str, type[SurfacePoseVectors | OrientationMatrix]]
+
     def __init__(self, graph_delta_thresholds=None, k=None) -> None:
         """Initialize a graph memory structure. This can then be filled with graphs.
 
@@ -1080,6 +1070,7 @@ class GraphMemory(LMMemory):
         # Array representation of features for each graph -> faster matching
         self.feature_array = {}
         self.feature_order = {}  # Order in which features are stored in feature_array
+        self.pose_vector_types = {}
 
     # =============== Public Interface Functions ===============
     # ------------------- Main Algorithm -----------------------
@@ -1092,6 +1083,7 @@ class GraphMemory(LMMemory):
         object_location_rel_body: npt.NDArray,
         location_rel_model: npt.NDArray,
         object_rotation: Rotation | None,
+        pose_vector_types: dict[str, type[SurfacePoseVectors | OrientationMatrix]],
     ) -> None:
         """Determine how to update memory and call corresponding function.
 
@@ -1115,6 +1107,8 @@ class GraphMemory(LMMemory):
             logger.info(f"{graph_id} already in memory ({self.get_memory_ids()})")
         else:
             logger.info(f"{graph_id} not in memory ({self.get_memory_ids()})")
+
+        self.pose_vector_types.update(pose_vector_types)
 
         for input_channel, channel_features in features.items():
             (
@@ -1236,7 +1230,7 @@ class GraphMemory(LMMemory):
         return list(self.models_in_memory[graph_id].keys())
 
     def get_graph_node_ids(self, graph_id, input_channel):
-        num_nodes = self.models_in_memory[graph_id][input_channel].x.shape[0]
+        num_nodes = self.models_in_memory[graph_id][input_channel].num_nodes
         return np.linspace(0, num_nodes - 1, num_nodes, dtype=int)
 
     def get_num_nodes_in_graph(self, graph_id, input_channel=None):
@@ -1248,7 +1242,7 @@ class GraphMemory(LMMemory):
             Number of nodes in graph.
         """
         if input_channel is not None:
-            return self.models_in_memory[graph_id][input_channel].x.shape[0]
+            return self.models_in_memory[graph_id][input_channel].num_nodes
 
         return sum(
             self.get_num_nodes_in_graph(graph_id, input_channel)
@@ -1268,7 +1262,7 @@ class GraphMemory(LMMemory):
         Returns:
             Dict of features at this node.
 
-        TODO: look into getting node_id > graph.x.shape[0] (by 1)
+        TODO: look into getting node_id > graph.num_nodes (by 1)
         """
         if feature_keys is None:
             feature_keys = self.features_to_use[input_channel]
@@ -1304,7 +1298,9 @@ class GraphMemory(LMMemory):
     # ======================= Private ==========================
 
     # ------------------- Main Algorithm -----------------------
-    def _add_graph_to_memory(self, model, graph_id):
+    def _add_graph_to_memory(
+        self, model: dict[str, GraphObjectModel], graph_id: str
+    ) -> None:
         """Add pretrained graph to memory.
 
         Initializes GridObjectModel and calls set_model.
@@ -1315,7 +1311,6 @@ class GraphMemory(LMMemory):
 
         """
         print(f"loading graph {model} of type {type(model)}")
-
         self.models_in_memory[graph_id] = model
 
     def remove_graph_from_memory(self, graph_id):
