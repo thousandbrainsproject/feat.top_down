@@ -220,6 +220,8 @@ class EvidenceGraphLM(GraphLM):
             row above which the top set counts as unchanged.
         settling_steps: Number of steps in a row with an unchanged top set until
             the output confidence equals the raw confidence.
+        output_confidence_threshold: Output confidence from which the learning
+            module passes its output on to other learning modules.
 
     Model Attributes:
         max_graph_size: Maximum size of a graph in meters. Any observations that fall
@@ -280,6 +282,7 @@ class EvidenceGraphLM(GraphLM):
         top_set_confidence_threshold: float = 0.2,
         top_set_overlap_threshold: float = 0.7,
         settling_steps: int = 5,
+        output_confidence_threshold: float = 0.5,
         max_graph_size: float = 0.3,  # 30cm
         max_nodes_per_graph: int = 2000,
         num_model_voxels_per_dim: int = 50,  # -> voxel size = 6mm3 (0.006)
@@ -357,6 +360,7 @@ class EvidenceGraphLM(GraphLM):
             top_set_overlap_threshold=top_set_overlap_threshold,
             settling_steps=settling_steps,
         )
+        self._output_confidence_threshold = output_confidence_threshold
 
         # TODO: make this part of `__init__()` after `reset_stm()` is removed.
         self._init_EvidenceGraphLM()
@@ -670,24 +674,19 @@ class EvidenceGraphLM(GraphLM):
         output therefore has the same format to keep the messaging protocol
         consistent and make it easy to stack multiple LMs on top of each other.
 
-        pass_message is False unless the LM has reached a "match" terminal state,
-        its sensor is on the object, and the most likely hypothesis lies within
-        max_match_distance of the recognized object's stored points, i.e. it is
-        still supported by the model.
+        pass_message is False unless the sensor is on the object, the output
+        confidence reaches output_confidence_threshold, and the most likely
+        hypothesis lies within max_match_distance of the recognized object's stored
+        points, i.e. it is still supported by the model.
         """
         mlh = self._get_current_mlh()
         pose_features = self._object_pose_to_features(mlh["rotation"].inv())
         object_id_features = self._object_id_to_features(mlh["graph_id"])
+        confidence = self._confidence_tracker.output_confidence
         pass_message = bool(
             self.buffer.get_currently_on_object()
-            and self.terminal_state == "match"
+            and confidence >= self._output_confidence_threshold
             and self._mlh_on_model(mlh)
-        )
-        # TODO H: is this a good way to scale evidence to [0, 1]?
-        confidence = (
-            0
-            if len(self.buffer) == 0
-            else np.clip(mlh["evidence"] / len(self.buffer), 0, 1)
         )
 
         return Message(
@@ -699,7 +698,7 @@ class EvidenceGraphLM(GraphLM):
             location=None,
             morphological_features={
                 "pose_vectors": pose_features,
-                "pose_fully_defined": not self._enough_symmetry_evidence_accumulated(),
+                "pose_fully_defined": self._confidence_tracker.top_set_size == 1,
                 # on_object is also same as sensor input to higher LM (assuming they are
                 # colocated) so not used.
                 "on_object": self.buffer.get_currently_on_object(),
