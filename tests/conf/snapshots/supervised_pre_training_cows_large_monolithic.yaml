@@ -411,13 +411,9 @@ experiment:
     recognition_strategy:
       _target_: tbp.monty.experiment.recognition_strategy.Any
       strategies:
-      - _target_: tbp.monty.experiment.recognition_strategy.TerminalConditions
-        match_criterion:
-          _target_: tbp.monty.experiment.match_criteria.AnyLMsMatch
-          count: 3
-        min_steps: 3
-      - _target_: tbp.monty.experiment.recognition_strategy.ObjectRecognition
+      - _target_: tbp.monty.experiment.recognition_strategy.MaximumSteps
         max_steps: 250
+      - _target_: tbp.monty.experiment.recognition_strategy.MaxTotalSteps
         max_total_steps: 500
     logging:
       python_log_level: INFO
