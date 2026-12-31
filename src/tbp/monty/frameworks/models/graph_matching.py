@@ -22,10 +22,6 @@ from tbp.monty.cmp import AttentionRegion, Goal, Location, Message, location_mea
 from tbp.monty.context import RuntimeContext
 from tbp.monty.experiment.lm_memory import DetectedObject
 from tbp.monty.experiment.primary_target import PrimaryTarget
-from tbp.monty.experiment.recognition_status import (
-    RecognitionConclusion,
-    RecognitionStatus,
-)
 from tbp.monty.frameworks.environments.environment import SemanticID
 from tbp.monty.frameworks.models.abstract_monty_classes import (
     LearningModule,
@@ -109,9 +105,6 @@ class MontyForGraphMatching(MontyBase):
 
         # Otherwise return False
         return False
-
-    def deal_with_time_out(self) -> None:
-        self._set_time_outs()
 
     # ------------------ Logging & Saving ----------------------
     def load_state_dict_from_parallel(self, parallel_dirs, save=False):
@@ -275,12 +268,6 @@ class MontyForGraphMatching(MontyBase):
                 }
                 combined_votes.append(vote)
         return combined_votes
-
-    def _set_time_outs(self) -> None:
-        """Set terminal state of LMs that are not done yet to time_out."""
-        for lm in self.learning_modules:
-            if lm.terminal_state is None:
-                lm.terminal_state = "time_out"
 
 
 class GraphLM(LearningModule):
@@ -594,15 +581,6 @@ class GraphLM(LearningModule):
             if self.terminal_state == "match":
                 self.set_individual_ts(None)
             logger.info(f"{self.learning_module_id} did not recognize an object yet.")
-
-    @property
-    def recognition_status(self) -> RecognitionStatus:
-        conclusion = (
-            RecognitionConclusion(self.terminal_state)
-            if self.terminal_state is not None
-            else None
-        )
-        return RecognitionStatus(conclusion=conclusion)
 
     # ------------------ Getters & Setters ---------------------
 

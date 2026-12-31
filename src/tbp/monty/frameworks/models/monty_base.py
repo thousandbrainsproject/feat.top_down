@@ -534,10 +534,6 @@ class MontyBase(Monty):
             lm.stepwise_targets_list.append(lm.stepwise_target_object)
         return self.step_motor_system(ctx, observations, proprioceptive_state)
 
-    def deal_with_time_out(self) -> None:
-        """Call any functions and logging in case of a time out."""
-        pass
-
     def reset(self) -> None:
         # TODO: move most (all?) of this logic to Experiment
         for lm in self.learning_modules:

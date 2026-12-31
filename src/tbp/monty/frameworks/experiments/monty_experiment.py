@@ -558,8 +558,6 @@ class MontyExperiment:
         result = self._recognition_strategy(
             self._recognition_ctx, self.model.learning_modules
         )
-        if result.time_out_lms:
-            self.model.deal_with_time_out()
         self._matched_lms = result.matched_lms
         return result.is_done
 
