@@ -24,6 +24,9 @@ from scipy.spatial import KDTree
 from tbp.monty.cmp import AttentionRegion, Location, Message, location_mean
 from tbp.monty.context import RuntimeContext
 from tbp.monty.frameworks.models.abstract_monty_classes import LearningModuleMessages
+from tbp.monty.frameworks.models.evidence_matching.confidence_tracker import (
+    ConfidenceTracker,
+)
 from tbp.monty.frameworks.models.evidence_matching.graph_memory import (
     EvidenceGraphMemory,
 )
@@ -205,6 +208,19 @@ class EvidenceGraphLM(GraphLM):
         required_symmetry_evidence: number of steps with unchanged possible poses
             to classify an object as symmetric and go into terminal condition.
 
+    Confidence Attributes:
+        relative_temperature: How sharply confidence follows evidence. The
+            temperature is this fraction of the best evidence in the learning
+            module, so a lower value makes the best hypothesis stand out more.
+        baseline_evidence: Evidence of the baseline that every hypothesis competes
+            with. Confidence stays low while no evidence is far above it.
+        top_set_confidence_threshold: Raw confidence a hypothesis of the most
+            likely object needs to be in the top set.
+        top_set_overlap_threshold: Overlap between the top sets of two steps in a
+            row above which the top set counts as unchanged.
+        settling_steps: Number of steps in a row with an unchanged top set until
+            the output confidence equals the raw confidence.
+
     Model Attributes:
         max_graph_size: Maximum size of a graph in meters. Any observations that fall
             out of this range will be discarded/used for building a new model. This
@@ -259,6 +275,11 @@ class EvidenceGraphLM(GraphLM):
         path_similarity_threshold: float = 0.1,
         pose_similarity_threshold: float = 0.35,
         required_symmetry_evidence: int = 5,
+        relative_temperature: float = 0.05,
+        baseline_evidence: float = 2.0,
+        top_set_confidence_threshold: float = 0.2,
+        top_set_overlap_threshold: float = 0.7,
+        settling_steps: int = 5,
         max_graph_size: float = 0.3,  # 30cm
         max_nodes_per_graph: int = 2000,
         num_model_voxels_per_dim: int = 50,  # -> voxel size = 6mm3 (0.006)
@@ -329,6 +350,13 @@ class EvidenceGraphLM(GraphLM):
         )
         self.hypotheses_updater = hypotheses_updater_class(**hypotheses_updater_args)
         self.hypotheses_updater_telemetry: HypothesesUpdaterTelemetry = {}
+        self._confidence_tracker = ConfidenceTracker(
+            relative_temperature=relative_temperature,
+            baseline_evidence=baseline_evidence,
+            top_set_confidence_threshold=top_set_confidence_threshold,
+            top_set_overlap_threshold=top_set_overlap_threshold,
+            settling_steps=settling_steps,
+        )
 
         # TODO: make this part of `__init__()` after `reset_stm()` is removed.
         self._init_EvidenceGraphLM()
@@ -338,6 +366,7 @@ class EvidenceGraphLM(GraphLM):
         self._hypotheses = {}
 
         self.hypotheses_updater.reset()  # FIXME: move reset() logic to __init__()
+        self._confidence_tracker.reset()
 
         self.current_mlh = {
             "graph_id": "no_observations_yet",
@@ -936,6 +965,10 @@ class EvidenceGraphLM(GraphLM):
         stats = {
             "possible_matches": self.get_possible_matches(),
             "current_mlh": self._get_current_mlh(),
+            "output_confidence": self._confidence_tracker.output_confidence,
+            "raw_confidence": self._confidence_tracker.raw_confidence,
+            "persistence_count": self._confidence_tracker.persistence_count,
+            "top_set_size": self._confidence_tracker.top_set_size,
         }
         self._append_mlh_prediction_error_to_stats()
         if self.has_detailed_logger:
@@ -958,6 +991,15 @@ class EvidenceGraphLM(GraphLM):
             self.possible_matches = self._threshold_possible_matches()
             self.previous_mlh = self.current_mlh
             self.current_mlh = self._calculate_most_likely_hypothesis()
+            # `_calculate_most_likely_hypothesis` searches the objects in this order
+            # and keeps the first one on a tie. The tracker also keeps the first
+            # one, so it has to see them in the same order to pick the same object.
+            self._confidence_tracker.update(
+                {
+                    graph_id: self._hypotheses[graph_id]
+                    for graph_id in self.get_all_known_object_ids()
+                }
+            )
 
     def _update_evidence(
         self,
