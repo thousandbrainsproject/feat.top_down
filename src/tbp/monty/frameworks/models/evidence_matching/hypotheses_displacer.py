@@ -154,6 +154,7 @@ class DefaultHypothesesDisplacer:
             locations=search_locations,
             poses=hypotheses.poses,
             possible=hypotheses.possible,
+            ids=hypotheses.ids,
         )
 
     def compute_evidence(
@@ -227,6 +228,7 @@ class DefaultHypothesesDisplacer:
             locations=search_locations,
             poses=hypotheses.poses,
             possible=hypotheses.possible,
+            ids=hypotheses.ids,
         ), HypothesisDisplacerTelemetry(mlh_prediction_error=mlh_prediction_error)
 
     def _calculate_evidence_for_new_locations(

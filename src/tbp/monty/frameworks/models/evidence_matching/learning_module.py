@@ -1161,14 +1161,12 @@ class EvidenceGraphLM(GraphLM):
 
         unmatched_targets = np.ones(len(messages), dtype=np.bool_)
         unmatched_targets[radius_target_ids[matched_targets]] = False
-        created_hyps = Hypotheses(
+        self._hypotheses[graph_id] = self.hypotheses_updater.add_hypotheses(
+            hypotheses=graph_hyps,
             evidence=self.top_down_weight * target_confidences[unmatched_targets],
             locations=target_locations[unmatched_targets],
             poses=target_poses[unmatched_targets],
-            possible=np.zeros(np.count_nonzero(unmatched_targets), dtype=np.bool_),
-        )
-        self._hypotheses[graph_id] = self.hypotheses_updater.add_hypotheses(
-            graph_hyps, created_hyps, graph_id
+            graph_id=graph_id,
         )
 
     def _check_for_unique_poses(

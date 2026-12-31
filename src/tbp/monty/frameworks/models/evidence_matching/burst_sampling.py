@@ -36,7 +36,10 @@ from tbp.monty.frameworks.models.evidence_matching.features_for_matching.selecto
 from tbp.monty.frameworks.models.evidence_matching.graph_memory import (
     EvidenceGraphMemory,
 )
-from tbp.monty.frameworks.models.evidence_matching.hypotheses import Hypotheses
+from tbp.monty.frameworks.models.evidence_matching.hypotheses import (
+    Hypotheses,
+    HypothesisIds,
+)
 from tbp.monty.frameworks.models.evidence_matching.hypotheses_displacer import (
     DefaultHypothesesDisplacer,
     HypothesisDisplacerTelemetry,
@@ -242,6 +245,7 @@ class BurstSamplingHypothesesUpdater:
         if self.sampling_multiplier < 0:
             raise ValueError("sampling_multiplier should be >= 0")
 
+        self._hypothesis_ids = HypothesisIds()
         self.reset()
 
     def reset(self) -> None:
@@ -413,11 +417,20 @@ class BurstSamplingHypothesesUpdater:
     def add_hypotheses(
         self,
         hypotheses: Hypotheses,
-        new_hypotheses: Hypotheses,
+        evidence: npt.NDArray[np.float64],
+        locations: npt.NDArray[np.float64],
+        poses: npt.NDArray[np.float64],
         graph_id: str,
     ) -> Hypotheses:
-        self.evidence_slope_trackers[graph_id].add_hyp(new_hypotheses.count)
-        return Hypotheses.concatenate([hypotheses, new_hypotheses])
+        added_hypotheses = Hypotheses(
+            evidence=evidence,
+            locations=locations,
+            poses=poses,
+            possible=np.zeros(len(evidence), dtype=np.bool_),
+            ids=self._hypothesis_ids.allocate(graph_id, len(evidence)),
+        )
+        self.evidence_slope_trackers[graph_id].add_hyp(added_hypotheses.count)
+        return Hypotheses.concatenate([hypotheses, added_hypotheses])
 
     def _num_hyps_per_node(self, features: dict[str, Any]) -> int:
         """Calculate the number of hypotheses per node.
@@ -554,6 +567,7 @@ class BurstSamplingHypothesesUpdater:
             poses=hypotheses.poses[ids_to_retain],
             evidence=hypotheses.evidence[ids_to_retain],
             possible=hypotheses.possible[ids_to_retain],
+            ids=hypotheses.ids[ids_to_retain],
         )
 
     def _sample_new_hypotheses(
@@ -719,6 +733,7 @@ class BurstSamplingHypothesesUpdater:
             poses=selected_rotations,
             evidence=selected_feature_evidence,
             possible=possible,
+            ids=self._hypothesis_ids.allocate(graph_id, len(selected_feature_evidence)),
         )
 
     def _max_global_slope(self) -> float:
