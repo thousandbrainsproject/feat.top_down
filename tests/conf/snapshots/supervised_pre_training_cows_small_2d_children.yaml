@@ -37,8 +37,7 @@ experiment:
           max_nodes_per_graph: 2000
           gsg:
             _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
-            goal_tolerances:
-              location: 0.015
+            location_tolerance: 0.015
             elapsed_steps_factor: 10
             min_post_goal_success_steps: 5
             x_percent_scale_factor: 0.75
@@ -46,7 +45,7 @@ experiment:
           hypotheses_updater_class: ${monty.class:tbp.monty.frameworks.models.evidence_matching.burst_sampling.BurstSamplingHypothesesUpdater}
           hypotheses_updater_args:
             max_nneighbors: 10
-          _target_: tbp.monty.frameworks.models.evidence_matching.learning_module.EvidenceGraphLM
+          _target_: tbp.monty.experiment.learning_modules.no_matching.NoMatchingEvidenceGraphLM
           feature_weights:
             patch_1:
               hsv: ${np.array:[1, 0.5, 0.5]}
@@ -61,8 +60,7 @@ experiment:
           num_model_voxels_per_dim: 100
           gsg:
             _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
-            goal_tolerances:
-              location: 0.015
+            location_tolerance: 0.015
             elapsed_steps_factor: 10
             min_post_goal_success_steps: 5
             x_percent_scale_factor: 0.75
@@ -90,8 +88,7 @@ experiment:
           max_nodes_per_graph: 2000
           gsg:
             _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
-            goal_tolerances:
-              location: 0.015
+            location_tolerance: 0.015
             elapsed_steps_factor: 10
             min_post_goal_success_steps: 5
             x_percent_scale_factor: 0.75
@@ -313,13 +310,8 @@ experiment:
     recognition_strategy:
       _target_: tbp.monty.experiment.recognition_strategy.Any
       strategies:
-      - _target_: tbp.monty.experiment.recognition_strategy.MontyForGraphMatchingSetStepTypeAndCheckIfDone
-        match_criterion:
-          _target_: tbp.monty.experiment.match_criteria.AnyLMsMatch
-          count: 1
-        min_train_steps: 3
-        min_eval_steps: 3
-        num_exploratory_steps: 1000
+      - _target_: tbp.monty.experiment.recognition_strategy.MaximumSteps
+        max_steps: 1000
       - _target_: tbp.monty.experiment.recognition_strategy.NaiveScan
         fixed_amount: 1
       - _target_: tbp.monty.experiment.recognition_strategy.MaxTotalSteps
@@ -339,8 +331,10 @@ experiment:
     n_eval_epochs: 7
     model_name_or_path: ${constants.compositional_pretrained_dir}/supervised_pre_training_cows_3d_children/pretrained/
     seed: 42
-    supervised_lm_ids:
-    - learning_module_1
+    lm_memory:
+      learning_module_0: frozen
+      learning_module_1: supervised
+      learning_module_2: frozen
   _target_: tbp.monty.frameworks.experiments.pretraining_experiments.MontySupervisedObjectPretrainingExperiment
 episodes: all
 num_parallel: 16
@@ -360,8 +354,8 @@ constants:
   - hsv
   - principal_curvatures_log
   min_eval_steps: 20
-  pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_ycb_v16}
-  compositional_pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_compositional_objects_v17}
+  pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_ycb_v18}
+  compositional_pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_compositional_objects_v19}
   rotations_all_count: 14
   rotations_all:
   - - 0

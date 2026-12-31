@@ -87,8 +87,7 @@ experiment:
           max_nodes_per_graph: 2000
           gsg:
             _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
-            goal_tolerances:
-              location: 0.015
+            location_tolerance: 0.015
             elapsed_steps_factor: 10
             min_post_goal_success_steps: 20
             x_percent_scale_factor: 0.75
@@ -286,17 +285,14 @@ experiment:
     recognition_strategy:
       _target_: tbp.monty.experiment.recognition_strategy.Any
       strategies:
-      - _target_: tbp.monty.experiment.recognition_strategy.MontyForGraphMatchingSetStepTypeAndCheckIfDone
+      - _target_: tbp.monty.experiment.recognition_strategy.TerminalConditions
         match_criterion:
           _target_: tbp.monty.experiment.match_criteria.NamedLMsMatch
           ids:
           - learning_module_2
-        min_train_steps: 3
-        min_eval_steps: ${constants.min_eval_steps}
-        num_exploratory_steps: 1000
+        min_steps: ${constants.min_eval_steps}
       - _target_: tbp.monty.experiment.recognition_strategy.ObjectRecognition
-        max_train_steps: 1000
-        max_eval_steps: 100
+        max_steps: 100
         max_total_steps: 500
     logging:
       python_log_level: WARNING
@@ -321,7 +317,10 @@ experiment:
     n_eval_epochs: 10
     model_name_or_path: ${constants.compositional_pretrained_dir}/supervised_pre_training_cows_small_monolithic/pretrained/
     seed: 42
-    supervised_lm_ids: []
+    lm_memory:
+      learning_module_0: frozen
+      learning_module_1: frozen
+      learning_module_2: frozen
     python_log_level: DEBUG
   _target_: tbp.monty.frameworks.experiments.object_recognition_experiments.MontyObjectRecognitionExperiment
 episodes: all
@@ -342,8 +341,8 @@ constants:
   - hsv
   - principal_curvatures_log
   min_eval_steps: 20
-  pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_ycb_v16}
-  compositional_pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_compositional_objects_v17}
+  pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_ycb_v18}
+  compositional_pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_compositional_objects_v19}
   rotations_all_count: 14
   rotations_all:
   - - 0

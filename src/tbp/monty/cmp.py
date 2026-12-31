@@ -9,9 +9,9 @@
 # https://opensource.org/licenses/MIT.
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, Protocol
 
 import numpy as np
 import numpy.typing as npt
@@ -21,6 +21,36 @@ from tbp.monty.geometry import (
     SurfaceNormal,
     SurfacePoseVectors,
 )
+
+
+class HasOptionalLocation(Protocol):
+    @property
+    def location(self) -> npt.NDArray[np.float64] | None: ...
+
+
+class Location:
+    """Location message."""
+
+    _location: npt.NDArray[np.float64]
+    """Location to communicate."""
+    _sender_id: str
+    """ID of the sender."""
+
+    def __init__(
+        self,
+        location: npt.NDArray[np.float64],
+        sender_id: str,
+    ):
+        self._location = location
+        self._sender_id = sender_id
+
+    @property
+    def location(self) -> npt.NDArray[np.float64]:
+        return self._location
+
+    @property
+    def sender_id(self) -> str:
+        return self._sender_id
 
 
 class Message:
@@ -294,7 +324,7 @@ class Goal(Message):
         sender_id: str,
         sender_type: str,
         process_features_in_lm: bool,
-        goal_tolerances: dict[str, Any] | None,
+        location_tolerance: float | None,
         info: dict[str, Any] | None = None,
     ):
         """Initialize a goal.
@@ -317,14 +347,14 @@ class Goal(Message):
             process_features_in_lm: a boolean indicating whether the receiving
               learning module should process the goal's features, as opposed to
               treating it as carrying only a target location.
-            goal_tolerances: Dictionary of tolerances that GSGs use when determining
-                whether the current state of the LM matches the driving goal
+            location_tolerance: Tolerance that GSGs use when determining
+                whether the current location of the LM matches the driving goal
                 or `None`. As such, a GSG can send a goal with more or less
-                strict tolerances if certain elements of the message (e.g. the location
+                strict tolerance if certain elements of the message (e.g. the location
                 of a mug vs its orientation) are more or less important.
             info: Optional metadata for logging purposes.
         """
-        self.goal_tolerances = goal_tolerances
+        self.location_tolerance = location_tolerance
         self.info = info or {}
 
         super().__init__(
@@ -404,19 +434,21 @@ def encode_goal(goal: Goal) -> dict[str, Any]:
         "process_features_in_lm": goal.process_features_in_lm,
         "sender_id": goal.sender_id,
         "sender_type": goal.sender_type,
-        "goal_tolerances": goal.goal_tolerances,
+        "location_tolerance": goal.location_tolerance,
         "info": goal.info,
     }
 
 
-def location_mean(messages: Sequence[Message]) -> npt.NDArray[np.float64] | None:
+def location_mean(
+    messages: Collection[HasOptionalLocation],
+) -> npt.NDArray[np.float64] | None:
     """Compute the mean location across messages.
 
     Args:
-        messages: Sequence of Message objects.
+        messages: collection of messages that might have locations.
 
     Returns:
-        The mean of the messages' locations, or None if no message has a location.
+        The mean of the messages' locations, or None if locations is empty.
     """
     locations = [m.location for m in messages if m.location is not None]
     if not locations:

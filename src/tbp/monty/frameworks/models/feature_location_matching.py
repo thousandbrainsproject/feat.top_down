@@ -15,7 +15,9 @@ from typing import Any
 import numpy as np
 from sklearn.neighbors import KDTree
 
+from tbp.monty.cmp import AttentionRegion, Message
 from tbp.monty.context import RuntimeContext
+from tbp.monty.frameworks.models.abstract_monty_classes import LearningModuleMessages
 from tbp.monty.frameworks.models.graph_matching import GraphLM, GraphMemory
 from tbp.monty.frameworks.utils.graph_matching_utils import (
     add_pose_features_to_tolerances,
@@ -120,6 +122,37 @@ class FeatureGraphLM(GraphLM):
     def reset_stm(self) -> None:
         super().reset_stm()
         self._init_FeatureGraphLM()
+
+    def send(
+        self,
+        ctx: RuntimeContext,  # noqa: ARG002
+    ) -> LearningModuleMessages:
+        contexts: dict[str, Message] = {}
+        percept = self.get_output()
+        # TODO: Fix voting, currently there is no common voting message format
+        votes = self.send_out_vote()
+
+        if self.buffer.get_last_obs_processed() and self.gsg is not None:
+            goals = self.gsg.output_goals()
+        else:
+            goals = []
+
+        if goals:
+            region = AttentionRegion.uniform(
+                locations=np.array([goal.location for goal in goals]),
+                weight=AttentionRegion.MAX_WEIGHT,
+            )
+        else:
+            region = AttentionRegion.empty()
+
+        # TODO: Fix voting, current there is no common voting message format
+        return LearningModuleMessages(
+            contexts=contexts,
+            percept=percept,
+            votes=votes,
+            goals=goals,
+            region=region,
+        )
 
     def send_out_vote(self):
         """Send out list of objects that are not possible matches.

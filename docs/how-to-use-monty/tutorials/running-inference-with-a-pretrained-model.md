@@ -155,8 +155,7 @@ learning_module_0:
   gsg:
     _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
     # Tolerance(s) when determining goal success
-    goal_tolerances:
-      location: 0.015 # distance in meters
+    location_tolerance: 0.015 # distance in meters
     # Number of necessary steps for a hypothesis-testing action to be considered
     min_post_goal_success_steps: 5
   hypotheses_updater_args:
@@ -194,7 +193,8 @@ experiment:
     model_name_or_path: ${path.expanduser:"~/tbp/results/monty/projects/surf_agent_2obj_train/pretrained"}
     n_eval_epochs: 3
     seed: 42
-    supervised_lm_ids: []
+    lm_memory:
+      learning_module_0: frozen
     python_log_level: DEBUG
     logging:
       # Specify directory where an output directory will be created.

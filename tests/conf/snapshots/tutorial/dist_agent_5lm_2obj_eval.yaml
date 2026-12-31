@@ -36,8 +36,7 @@ experiment:
           x_percent_threshold: 20
           gsg:
             _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
-            goal_tolerances:
-              location: 0.015
+            location_tolerance: 0.015
             min_post_goal_success_steps: 5
           hypotheses_updater_args:
             max_nneighbors: 10
@@ -55,8 +54,7 @@ experiment:
           x_percent_threshold: 20
           gsg:
             _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
-            goal_tolerances:
-              location: 0.015
+            location_tolerance: 0.015
             min_post_goal_success_steps: 5
           hypotheses_updater_args:
             max_nneighbors: 10
@@ -74,8 +72,7 @@ experiment:
           x_percent_threshold: 20
           gsg:
             _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
-            goal_tolerances:
-              location: 0.015
+            location_tolerance: 0.015
             min_post_goal_success_steps: 5
           hypotheses_updater_args:
             max_nneighbors: 10
@@ -93,8 +90,7 @@ experiment:
           x_percent_threshold: 20
           gsg:
             _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
-            goal_tolerances:
-              location: 0.015
+            location_tolerance: 0.015
             min_post_goal_success_steps: 5
           hypotheses_updater_args:
             max_nneighbors: 10
@@ -112,8 +108,7 @@ experiment:
           x_percent_threshold: 20
           gsg:
             _target_: tbp.monty.frameworks.models.goal_generation.EvidenceGoalGenerator
-            goal_tolerances:
-              location: 0.015
+            location_tolerance: 0.015
             min_post_goal_success_steps: 5
           hypotheses_updater_args:
             max_nneighbors: 10
@@ -365,10 +360,12 @@ experiment:
         max_orientation_attempts: 3
     eval_env_interface_class: ${monty.class:tbp.monty.experiment.environment.OneObjectPerEpisodeInterface}
     recognition_strategy:
-      _target_: tbp.monty.experiment.recognition_strategy.ObjectRecognition
-      max_train_steps: 1000
-      max_eval_steps: 500
-      max_total_steps: 6000
+      _target_: tbp.monty.experiment.recognition_strategy.Any
+      strategies:
+      - _target_: tbp.monty.experiment.recognition_strategy.MaximumSteps
+        max_steps: 500
+      - _target_: tbp.monty.experiment.recognition_strategy.MaxTotalSteps
+        max_total_steps: 6000
     logging:
       python_log_level: INFO
       python_log_to_file: true
@@ -400,7 +397,12 @@ experiment:
     python_log_level: DEBUG
     seed: 42
     show_sensor_output: false
-    supervised_lm_ids: []
+    lm_memory:
+      learning_module_0: frozen
+      learning_module_1: frozen
+      learning_module_2: frozen
+      learning_module_3: frozen
+      learning_module_4: frozen
   _target_: tbp.monty.frameworks.experiments.object_recognition_experiments.MontyObjectRecognitionExperiment
 episodes: all
 num_parallel: 16
@@ -420,8 +422,8 @@ constants:
   - hsv
   - principal_curvatures_log
   min_eval_steps: 20
-  pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_ycb_v16}
-  compositional_pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_compositional_objects_v17}
+  pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_ycb_v18}
+  compositional_pretrained_dir: ${path.expanduser:${oc.env:MONTY_MODELS}/pretrained_compositional_objects_v19}
   rotations_all_count: 14
   rotations_all:
   - - 0

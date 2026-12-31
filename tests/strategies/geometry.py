@@ -15,8 +15,14 @@ import numpy as np
 import numpy.typing as npt
 import quaternion as qt
 
-from tbp.monty.geometry import OrientationMatrix, Rotation, SurfacePoseVectors
+from tbp.monty.geometry import (
+    OrientationMatrix,
+    Rotation,
+    SurfaceNormal,
+    SurfacePoseVectors,
+)
 from tbp.monty.math import DEFAULT_TOLERANCE, VectorXYZ
+from tests.strategies.arrays import float64_array
 
 
 @st.composite
@@ -33,21 +39,31 @@ def position(draw: st.DrawFn) -> VectorXYZ:
 
 
 @st.composite
-def rotation(draw: st.DrawFn) -> npt.NDArray[np.double]:
-    """Generates a random rotation as a normalized quaternion.
+def rotation(draw: st.DrawFn) -> Rotation:
+    """Generates a random rotation as a Rotation object.
+
+    Each quaternion component is kept away from zero, so the quaternion is never
+    all zeros and can always be normalized.
 
     Args:
-        draw (st.DrawFn): The Hypothesis draw function.
+        draw: The Hypothesis draw function.
 
     Returns:
-        npt.NDArray[np.double]: A normalized quaternion representing a random rotation.
-            np.double is used as that is what qt.from_float_array returns.
+        A random rotation.
     """
-    return cast(
-        "npt.NDArray[np.double]",
-        qt.from_float_array(
-            np.array([draw(st.floats(-1, 1)) for _ in range(4)], dtype=np.double)
-        ).normalized(),
+    return Rotation.from_quat(
+        np.array(
+            [
+                draw(
+                    st.one_of(
+                        st.floats(-1, -DEFAULT_TOLERANCE),
+                        st.floats(DEFAULT_TOLERANCE, 1),
+                    )
+                )
+                for _ in range(4)
+            ],
+            dtype=np.double,
+        )
     )
 
 
@@ -92,6 +108,19 @@ def rotation_matrices(draw: st.DrawFn) -> npt.NDArray[np.float64]:
         Multiple rotation matrices of shape (N, 3, 3).
     """
     return Rotation.random(draw(st.integers(min_value=1, max_value=1000))).as_matrix()
+
+
+@st.composite
+def surface_normal(draw: st.DrawFn) -> SurfaceNormal:
+    """Generates a random SurfaceNormal.
+
+    Args:
+        draw: The Hypothesis draw function.
+
+    Returns:
+        SurfaceNormal: A random surface normal.
+    """
+    return SurfaceNormal(draw(float64_array((3,))))
 
 
 @st.composite
