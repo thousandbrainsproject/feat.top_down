@@ -25,7 +25,6 @@ class Hypotheses:
     evidence: npt.NDArray[np.float64]
     locations: npt.NDArray[np.float64]
     poses: npt.NDArray[np.float64]
-    possible: npt.NDArray[np.bool_]
     ids: npt.NDArray[np.int64]
     """Identifies each hypothesis from its creation to its deletion.
 
@@ -41,7 +40,6 @@ class Hypotheses:
             evidence=np.empty((0,), dtype=np.float64),
             locations=np.empty((0, 3), dtype=np.float64),
             poses=np.empty((0, 3, 3), dtype=np.float64),
-            possible=np.empty((0,), dtype=np.bool_),
             ids=np.empty((0,), dtype=np.int64),
         )
 
@@ -56,7 +54,6 @@ class Hypotheses:
             evidence=np.hstack([h.evidence for h in hyps]),
             locations=np.vstack([h.locations for h in hyps]),
             poses=np.vstack([h.poses for h in hyps]),
-            possible=np.hstack([h.possible for h in hyps]),
             ids=np.hstack([h.ids for h in hyps]),
         )
 

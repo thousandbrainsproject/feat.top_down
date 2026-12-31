@@ -426,7 +426,6 @@ class BurstSamplingHypothesesUpdater:
             evidence=evidence,
             locations=locations,
             poses=poses,
-            possible=np.zeros(len(evidence), dtype=np.bool_),
             ids=self._hypothesis_ids.allocate(graph_id, len(evidence)),
         )
         self.evidence_slope_trackers[graph_id].add_hyp(added_hypotheses.count)
@@ -566,7 +565,6 @@ class BurstSamplingHypothesesUpdater:
             locations=hypotheses.locations[ids_to_retain],
             poses=hypotheses.poses[ids_to_retain],
             evidence=hypotheses.evidence[ids_to_retain],
-            possible=hypotheses.possible[ids_to_retain],
             ids=hypotheses.ids[ids_to_retain],
         )
 
@@ -725,14 +723,10 @@ class BurstSamplingHypothesesUpdater:
                 ]
             )
 
-        # Newly sampled hypotheses cannot be marked as possible
-        possible = np.zeros_like(selected_feature_evidence, dtype=np.bool_)
-
         return Hypotheses(
             locations=selected_locations,
             poses=selected_rotations,
             evidence=selected_feature_evidence,
-            possible=possible,
             ids=self._hypothesis_ids.allocate(graph_id, len(selected_feature_evidence)),
         )
 

@@ -236,8 +236,7 @@ class EvidenceGraphLM(GraphLM):
 
     # Dictionary with graph_ids as keys. For each graph we initialize a set of
     # hypotheses at the first step of an episode. Each Hypotheses bundles the
-    # evidence, possible_locations, possible_poses, and a boolean possible mask
-    # used for symmetry checks.
+    # evidence, locations, poses and ids of the hypotheses of that graph.
     _hypotheses: dict[str, Hypotheses]
 
     def __init__(

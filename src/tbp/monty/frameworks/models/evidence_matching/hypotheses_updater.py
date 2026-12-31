@@ -325,7 +325,6 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
             evidence=evidence,
             locations=locations,
             poses=poses,
-            possible=np.zeros(len(evidence), dtype=np.bool_),
             ids=self._hypothesis_ids.allocate(graph_id, len(evidence)),
         )
         return Hypotheses.concatenate([hypotheses, added_hypotheses])
@@ -368,7 +367,6 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
                     evidence=channel_hyps.evidence + current_mean_evidence,
                     locations=channel_hyps.locations,
                     poses=channel_hyps.poses,
-                    possible=channel_hyps.possible,
                     ids=channel_hyps.ids,
                 )
             )
@@ -503,13 +501,9 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
             nwmf_stacked.extend(node_feature_evidence)
         evidence = np.array(nwmf_stacked)
 
-        # New hypotheses cannot be possible
-        initial_possible_hyps = np.zeros_like(evidence, dtype=np.bool_)
-
         return Hypotheses(
             evidence=evidence,
             locations=initial_possible_channel_locations,
             poses=initial_possible_channel_rotations,
-            possible=initial_possible_hyps,
             ids=self._hypothesis_ids.allocate(graph_id, len(evidence)),
         )
