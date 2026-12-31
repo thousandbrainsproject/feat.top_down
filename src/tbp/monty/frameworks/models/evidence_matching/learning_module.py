@@ -654,6 +654,11 @@ class EvidenceGraphLM(GraphLM):
                     )
         return contexts
 
+    @property
+    def output_confidence(self) -> float:
+        """Output confidence of the most likely hypothesis, in [0, 1]."""
+        return self._confidence_tracker.output_confidence
+
     def get_output(self) -> Message:
         """Return the most likely hypothesis in same format as LM input.
 

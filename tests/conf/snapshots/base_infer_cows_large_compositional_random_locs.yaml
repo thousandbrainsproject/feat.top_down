@@ -401,6 +401,7 @@ experiment:
           _target_: tbp.monty.experiment.match_criteria.NamedLMsMatch
           ids:
           - learning_module_2
+          threshold: 0.9
         min_steps: ${constants.min_eval_steps}
       - _target_: tbp.monty.experiment.recognition_strategy.ObjectRecognition
         max_steps: 100

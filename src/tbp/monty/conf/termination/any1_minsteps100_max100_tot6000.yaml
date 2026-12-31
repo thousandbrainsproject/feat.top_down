@@ -11,6 +11,7 @@ recognition_strategy:
       match_criterion:
         _target_: tbp.monty.experiment.match_criteria.AnyLMsMatch
         count: 1
+        threshold: 0.9
       min_steps: 100
     - _target_: tbp.monty.experiment.recognition_strategy.MaximumSteps
       max_steps: 100

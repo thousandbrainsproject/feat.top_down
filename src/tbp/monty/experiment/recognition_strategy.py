@@ -255,15 +255,12 @@ class MatchCriterion(RecognitionStrategy):
         ctx: RecognitionContext,  # noqa: ARG002
         learning_modules: Sequence[LearningModule],
     ) -> RecognitionResult:
-        terminal_states: dict[str, str | None] = {
-            lm.learning_module_id: lm.terminal_state for lm in learning_modules
+        confidences: dict[str, float] = {
+            lm.learning_module_id: lm.output_confidence for lm in learning_modules
         }
-        is_done = self._criterion(terminal_states)
+        is_done = self._criterion(confidences)
         if is_done:
-            logger.info(
-                "MatchCriterion is done, with terminal_states=%s",
-                terminal_states,
-            )
+            logger.info("MatchCriterion is done, with confidences=%s", confidences)
         return RecognitionResult(is_done=is_done, time_out_lms=is_done)
 
 
@@ -395,11 +392,10 @@ class TerminalConditions(RecognitionStrategy):
 
     Terminal conditions include:
     - all learning modules have reached "no_match"
-    - the configured `match_criterion` is satisfied by the learning modules that
-      have reached "match"
+    - the configured `match_criterion` is satisfied by the output confidences of
+      the learning modules
 
-    Nothing is checked until `matching_steps > min_steps`. After that, each call
-    also asks every learning module to update its terminal condition.
+    Nothing is checked until `matching_steps > min_steps`.
 
     Note:
         In the future we may want to allow ending an episode when all states are
@@ -448,23 +444,18 @@ class TerminalConditions(RecognitionStrategy):
 
         # Check if all LMs have no match (for example in the first episode when
         # we have no objects in memory yet). If that is the case there is no need to
-        # take max_steps or to spend time updating the lms terminal conditions. We could
-        # also reset the hypotheses of the no_match LMs to give them another chance to
-        # recover.
+        # take max_steps. We could also reset the hypotheses of the no_match LMs to
+        # give them another chance to recover.
         if all(lm.terminal_state == "no_match" for lm in learning_modules):
             return RecognitionResult(is_done=True, time_out_lms=True)
 
-        # Check if LMs satisfy the match criterion
         # TODO: we may also want to count no_match as done.
-        terminal_states: dict[str, str | None] = {}
-        for lm in learning_modules:
-            lm.update_terminal_condition()
-            logger.debug(
-                f"{lm.learning_module_id} has terminal state: {lm.terminal_state}"
-            )
-            terminal_states[lm.learning_module_id] = lm.terminal_state
+        confidences: dict[str, float] = {
+            lm.learning_module_id: lm.output_confidence for lm in learning_modules
+        }
+        logger.debug("Output confidences: %s", confidences)
 
-        if self._match_criterion(terminal_states):
+        if self._match_criterion(confidences):
             logger.info("\n\nMONTY DETECTED MATCH\n\n")
             return RecognitionResult(is_done=True, time_out_lms=True)
 
