@@ -112,6 +112,16 @@ class ConfidenceTracker:
         return self._persistence_count
 
     @property
+    def top_set_graph_id(self) -> str | None:
+        """Object of the top set, or None when there are no hypotheses."""
+        return self._top_set_graph_id
+
+    @property
+    def top_set_ids(self) -> npt.NDArray[np.int64]:
+        """Ids of the hypotheses of the most likely object in the top set."""
+        return self._top_set_ids
+
+    @property
     def top_set_size(self) -> int:
         """Number of hypotheses of the most likely object in the top set."""
         return len(self._top_set_ids)

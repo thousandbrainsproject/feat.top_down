@@ -34,6 +34,21 @@ class MatchCriterion(Protocol):
         """
         ...
 
+    def matched_lms(self: Self, confidences: Mapping[str, float]) -> frozenset[str]:
+        """Find the learning modules that reached the criterion's threshold.
+
+        A learning module can reach the threshold without the criterion being met,
+        and the criterion can be met by a subset of the learning modules returned.
+
+        Args:
+            confidences: A mapping of learning module names to their output
+                confidence, in [0, 1].
+
+        Returns:
+            The names of the learning modules at or above the threshold.
+        """
+        ...
+
 
 class AnyLMsMatch(MatchCriterion):
     """Satisifed once any `count` of learning modules have reached `threshold`."""
@@ -59,10 +74,10 @@ class AnyLMsMatch(MatchCriterion):
         self._threshold = threshold
 
     def __call__(self: Self, confidences: Mapping[str, float]) -> bool:
-        matched = sum(
-            1 for confidence in confidences.values() if confidence >= self._threshold
-        )
-        return matched >= self._count
+        return len(self.matched_lms(confidences)) >= self._count
+
+    def matched_lms(self: Self, confidences: Mapping[str, float]) -> frozenset[str]:
+        return _at_or_above(confidences, self._threshold)
 
 
 class NamedLMsMatch(MatchCriterion):
@@ -89,7 +104,16 @@ class NamedLMsMatch(MatchCriterion):
         self._threshold = threshold
 
     def __call__(self: Self, confidences: Mapping[str, float]) -> bool:
-        return all(confidences[lm_id] >= self._threshold for lm_id in self._ids)
+        return self._ids <= self.matched_lms(confidences)
+
+    def matched_lms(self: Self, confidences: Mapping[str, float]) -> frozenset[str]:
+        return _at_or_above(confidences, self._threshold)
+
+
+def _at_or_above(confidences: Mapping[str, float], threshold: float) -> frozenset[str]:
+    return frozenset(
+        lm_id for lm_id, confidence in confidences.items() if confidence >= threshold
+    )
 
 
 def _validate_threshold(threshold: float) -> None:

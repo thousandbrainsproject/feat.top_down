@@ -744,6 +744,7 @@ def get_stats_per_lm(
     matching_steps: int,
     target: PrimaryTarget,
     episode_seed: int,
+    matched_lms: frozenset[str],
 ) -> dict[str, dict[str, Any]]:
     """Loop through lms and get stats.
 
@@ -753,6 +754,8 @@ def get_stats_per_lm(
         matching_steps: number of matching steps taken in the episode
         target: target object
         episode_seed: RNG seed used for the episode
+        matched_lms: ids of the LMs that reached the match threshold when the
+            episode ended
 
     Returns:
         performance_dict: dict with stats per lm
@@ -762,7 +765,9 @@ def get_stats_per_lm(
     for i, lm in enumerate(model.learning_modules):
         lm_stats = get_graph_lm_episode_stats(lm)
         if hasattr(lm, "hypotheses_updater"):
-            lm_stats = add_evidence_lm_episode_stats(lm, lm_stats)
+            lm_stats = add_evidence_lm_episode_stats(
+                lm, lm_stats, matched=lm.learning_module_id in matched_lms
+            )
         else:
             lm_stats = add_pose_lm_episode_stats(lm, lm_stats)
         lm_stats = add_policy_episode_stats(lm, lm_stats)
@@ -790,7 +795,7 @@ def add_policy_episode_stats(lm, stats):
     return stats
 
 
-def add_evidence_lm_episode_stats(lm, stats):
+def add_evidence_lm_episode_stats(lm, stats, *, matched: bool):
     last_mlh = lm._get_current_mlh()
 
     stats["most_likely_object"] = last_mlh["graph_id"]
@@ -815,6 +820,50 @@ def add_evidence_lm_episode_stats(lm, stats):
             ),
             4,
         )
+    top_set_rotations = lm.top_set_rotations
+    stats["output_confidence"] = lm.output_confidence
+    stats["top_set_size"] = 0 if top_set_rotations is None else len(top_set_rotations)
+    if matched:
+        stats = _label_matched_lm(stats, "primary_performance", lm, lm.primary_target)
+        stats = _label_matched_lm(
+            stats, "stepwise_performance", lm, lm.stepwise_target_object
+        )
+        if stats["primary_performance"] == "correct":
+            # The hypotheses in the top set could not be told apart for several
+            # steps, so we treat them as poses of a symmetric object and score
+            # the one closest to the target.
+            stats["rotation_error"] = np.round(
+                compute_pose_error(
+                    top_set_rotations.inv(),
+                    Rotation.from_quat(lm.primary_target_rotation_quat),
+                    return_degrees=True,
+                ),
+                4,
+            )
+        elif stats["primary_performance"] == "confused":
+            stats["rotation_error"] = None
+    return stats
+
+
+def _label_matched_lm(stats, performance_type, lm, target_object):
+    """Label an LM that reached the match threshold as correct or confused.
+
+    An LM that was not on the object or has no label keeps its label.
+
+    Args:
+        stats: Statistics dictionary to update.
+        performance_type: performance type index into stats
+        lm: Learning module for which to generate stats.
+        target_object: target (primary or stepwise) object of the LM
+
+    Returns:
+        Updated stats dictionary.
+    """
+    if stats[performance_type] in ["correct_mlh", "confused_mlh"]:
+        if target_object in lm.graph_id_to_target[lm.top_set_graph_id]:
+            stats[performance_type] = "correct"
+        else:
+            stats[performance_type] = "confused"
     return stats
 
 

@@ -25,3 +25,5 @@ class LoggerArgs:
     eval_epochs: int
     episode_seed: int
     target: PrimaryTarget | None
+    matched_lms: frozenset[str]
+    """Ids of the LMs that reached the match threshold when the episode ended."""

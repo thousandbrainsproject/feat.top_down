@@ -226,6 +226,7 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
             logger_args.matching_steps,
             logger_args.target,
             logger_args.episode_seed,
+            logger_args.matched_lms,
         )
         target_dict = target_data_to_dict(logger_args.target)
         if len(self.lms) == 0:  # first time function is called

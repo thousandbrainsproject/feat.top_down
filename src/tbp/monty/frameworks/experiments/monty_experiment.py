@@ -133,6 +133,7 @@ class MontyExperiment:
         self._step_hook = config.pop("step_hook", NoOpStepHook())
         self._recognition_strategy = config.pop("recognition_strategy")
         self._recognition_ctx = RecognitionContext()
+        self._matched_lms: frozenset[str] = frozenset()
 
     def reset_episode_rng(self):
         """Resets the random number generator using episode-specific seed."""
@@ -290,6 +291,7 @@ class MontyExperiment:
             eval_epochs=self.eval_epochs,
             episode_seed=current_rng_seed,
             target=target,
+            matched_lms=self._matched_lms,
         )
 
     def init_loggers(
@@ -491,6 +493,7 @@ class MontyExperiment:
             PreEpisodeResult: Indicates whether to proceed with the episode.
         """
         self._recognition_ctx = RecognitionContext()
+        self._matched_lms: frozenset[str] = frozenset()
 
         if self.experiment_mode is ExperimentMode.TRAIN:
             logger.info(
@@ -557,6 +560,7 @@ class MontyExperiment:
         )
         if result.time_out_lms:
             self.model.deal_with_time_out()
+        self._matched_lms = result.matched_lms
         return result.is_done
 
     def _should_update_step_counter(self: Self) -> bool:

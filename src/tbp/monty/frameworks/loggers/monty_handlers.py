@@ -250,6 +250,8 @@ class BasicCSVStatsHandler(MontyHandler):
                 "primary_target_object",
                 "stepwise_target_object",
                 "highest_evidence",
+                "output_confidence",
+                "top_set_size",
                 "time",
                 "symmetry_evidence",
                 "monty_steps",

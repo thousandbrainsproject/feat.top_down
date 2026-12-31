@@ -59,6 +59,9 @@ class RecognitionResult:
     time_out_lms: bool = False
     """Request to time-out LMs that are not done yet."""
 
+    matched_lms: frozenset[str] = frozenset()
+    """Ids of the LMs that reached the threshold of a match criterion."""
+
 
 class RecognitionStrategy(Protocol):
     """Decides what constitutes "recognition" in an Experiment.
@@ -140,9 +143,15 @@ class MinStepsMaxTotalSteps(RecognitionStrategy):
     ) -> RecognitionResult:
         wrapped = self._wrapped(ctx, learning_modules)
         if ctx.step >= self._max_total_steps:
-            result = RecognitionResult(is_done=True, time_out_lms=True)
+            result = RecognitionResult(
+                is_done=True, time_out_lms=True, matched_lms=wrapped.matched_lms
+            )
         elif ctx.matching_steps < self._min_steps:
-            result = RecognitionResult(is_done=False, time_out_lms=wrapped.time_out_lms)
+            result = RecognitionResult(
+                is_done=False,
+                time_out_lms=wrapped.time_out_lms,
+                matched_lms=wrapped.matched_lms,
+            )
         else:
             result = wrapped
 
@@ -261,7 +270,11 @@ class MatchCriterion(RecognitionStrategy):
         is_done = self._criterion(confidences)
         if is_done:
             logger.info("MatchCriterion is done, with confidences=%s", confidences)
-        return RecognitionResult(is_done=is_done, time_out_lms=is_done)
+        return RecognitionResult(
+            is_done=is_done,
+            time_out_lms=is_done,
+            matched_lms=self._criterion.matched_lms(confidences),
+        )
 
 
 class MinimumLMs(RecognitionStrategy):
@@ -432,34 +445,43 @@ class TerminalConditions(RecognitionStrategy):
         ctx: RecognitionContext,
         learning_modules: Sequence[LearningModule],
     ) -> RecognitionResult:
+        # We report the matched LMs on every call, also when we do not check the
+        # criterion. The episode can end at a step limit, and the LMs that reached
+        # the threshold by then still count as matched.
+        confidences: dict[str, float] = {
+            lm.learning_module_id: lm.output_confidence for lm in learning_modules
+        }
+        matched_lms = self._match_criterion.matched_lms(confidences)
+
         any_lms_updated = any(
             lm.buffer.get_last_obs_processed() for lm in learning_modules
         )
         if not any_lms_updated:
-            return RecognitionResult()
+            return RecognitionResult(matched_lms=matched_lms)
 
         # No need to check pose consensus if we haven't moved min steps yet.
         if ctx.matching_steps <= self._min_steps:
-            return RecognitionResult()
+            return RecognitionResult(matched_lms=matched_lms)
 
         # Check if all LMs have no match (for example in the first episode when
         # we have no objects in memory yet). If that is the case there is no need to
         # take max_steps. We could also reset the hypotheses of the no_match LMs to
         # give them another chance to recover.
         if all(lm.terminal_state == "no_match" for lm in learning_modules):
-            return RecognitionResult(is_done=True, time_out_lms=True)
+            return RecognitionResult(
+                is_done=True, time_out_lms=True, matched_lms=matched_lms
+            )
 
         # TODO: we may also want to count no_match as done.
-        confidences: dict[str, float] = {
-            lm.learning_module_id: lm.output_confidence for lm in learning_modules
-        }
         logger.debug("Output confidences: %s", confidences)
 
         if self._match_criterion(confidences):
             logger.info("\n\nMONTY DETECTED MATCH\n\n")
-            return RecognitionResult(is_done=True, time_out_lms=True)
+            return RecognitionResult(
+                is_done=True, time_out_lms=True, matched_lms=matched_lms
+            )
 
-        return RecognitionResult()
+        return RecognitionResult(matched_lms=matched_lms)
 
 
 class Any(RecognitionStrategy):
@@ -496,6 +518,7 @@ class Any(RecognitionStrategy):
             result = RecognitionResult(
                 is_done=result.is_done or rr.is_done,
                 time_out_lms=result.time_out_lms or rr.time_out_lms,
+                matched_lms=result.matched_lms | rr.matched_lms,
             )
             if result.is_done:
                 break

@@ -659,6 +659,22 @@ class EvidenceGraphLM(GraphLM):
         """Output confidence of the most likely hypothesis, in [0, 1]."""
         return self._confidence_tracker.output_confidence
 
+    @property
+    def top_set_graph_id(self) -> str | None:
+        """Object of the top set, or None when there are no hypotheses."""
+        return self._confidence_tracker.top_set_graph_id
+
+    @property
+    def top_set_rotations(self) -> Rotation | None:
+        """Rotations of the hypotheses in the top set, or None when it is empty."""
+        graph_id = self._confidence_tracker.top_set_graph_id
+        top_set_ids = self._confidence_tracker.top_set_ids
+        if graph_id is None or len(top_set_ids) == 0:
+            return None
+        hypotheses = self._hypotheses[graph_id]
+        in_top_set = np.isin(hypotheses.ids, top_set_ids)
+        return Rotation.from_matrix(hypotheses.poses[in_top_set])
+
     def get_output(self) -> Message:
         """Return the most likely hypothesis in same format as LM input.
 
