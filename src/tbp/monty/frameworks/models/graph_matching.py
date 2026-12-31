@@ -374,7 +374,7 @@ class GraphLM(LearningModule):
         ctx: RuntimeContext,
         sm_percepts: Collection[Message] | None,
         lm_percepts: Collection[Message],
-        lm_contexts: Collection[Message],  # noqa: ARG002
+        lm_contexts: Collection[Message],
         lm_votes: Collection[Message],  # noqa: ARG002
     ) -> None:
         if sm_percepts is not None and is_location_only_step(sm_percepts):
@@ -390,9 +390,20 @@ class GraphLM(LearningModule):
         self.buffer.append(buffer_data)
         self.buffer.append_input_percepts(percepts)
 
+        self._apply_contexts(lm_contexts)
         self._match(ctx, percepts, first_movement_detected=first_movement_detected)
 
         self.add_lm_processing_to_buffer_stats(lm_processed=True)
+
+    def _apply_contexts(self, lm_contexts: Collection[Message]) -> None:
+        """Bias matching with the contexts from other learning modules.
+
+        Called before `_match`, so that matching sees the biased state. Graph
+        matching alone keeps no evidence-scored hypotheses to bias.
+
+        Args:
+            lm_contexts: Contexts from the learning modules connected top-down.
+        """
 
     def _match(
         self,
@@ -435,7 +446,7 @@ class GraphLM(LearningModule):
         self,
         ctx: RuntimeContext,  # noqa: ARG002
     ) -> LearningModuleMessages:
-        contexts: dict[str, Message] = {}
+        contexts: dict[str, Sequence[Message]] = {}
         percept = self.get_output()
         # TODO: Fix voting, currently there is no common voting message format
         possible_matches = set(self.get_possible_matches())
@@ -519,23 +530,6 @@ class GraphLM(LearningModule):
                     logger.debug(f"REMOVING {vote} FROM MATCHES")
                     self.possible_matches.pop(vote)
             self._add_votes_to_buffer_stats(votes)
-
-    def has_input_channel(self, channel_id: str) -> bool:
-        return channel_id in self.tolerances
-
-    def send_top_down(self, receiver_id: str) -> list[Message]:  # noqa: ARG002
-        """Does not send top-down messages.
-
-        Predicting a receiver's output needs evidence-scored hypotheses, which graph
-        matching alone does not maintain.
-
-        Returns:
-            An empty list.
-        """
-        return []
-
-    def receive_top_down(self, messages: Sequence[Message]) -> None:
-        """No evidence-scored hypotheses to bias."""
 
     def get_output(self) -> Message | None:
         """Return the output of the learning module.

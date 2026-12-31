@@ -33,7 +33,7 @@ Monty experiments are defined and configured using [Hydra](https://hydra.cc/). T
       - `motor_system`: Configuration of the motor system and motor policies.
       - `sm_to_agent_dict`: Connectivity mapping of which sensors connect to which sensor modules.
       - `sm_to_lm_matrix`: Connectivity mapping of which sensor modules connect to which learning modules.
-      - `lm_to_lm_matrix`: Hierarchical connectivity between learning modules.
+      - `lm_to_lm_bottomup_matrix`: Hierarchical connectivity between learning modules.
       - `lm_to_lm_vote_matrix`: Lateral connectivity between learning modules.
     - `environment`: Configuration for the environment.
       - `env_init_func`: The environment class.

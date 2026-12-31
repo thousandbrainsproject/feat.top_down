@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -127,7 +128,7 @@ class FeatureGraphLM(GraphLM):
         self,
         ctx: RuntimeContext,  # noqa: ARG002
     ) -> LearningModuleMessages:
-        contexts: dict[str, Message] = {}
+        contexts: dict[str, Sequence[Message]] = {}
         percept = self.get_output()
         # TODO: Fix voting, currently there is no common voting message format
         votes = self.send_out_vote()

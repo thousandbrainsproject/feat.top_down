@@ -240,7 +240,7 @@ class Monty(ExperimentMonty, RuntimeMonty, Snapshotable, metaclass=abc.ABCMeta):
 
 @dataclass
 class LearningModuleMessages:
-    contexts: dict[str, Message]
+    contexts: dict[str, Sequence[Message]]
     percept: Message | None
     votes: list[Message]
     goals: list[Goal]
@@ -267,24 +267,6 @@ class RuntimeLearningModule(Protocol):
 
         Returns:
             This learning module's voting data.
-        """
-        ...
-
-    def has_input_channel(self, channel_id: str) -> bool:
-        """Whether this learning module matches the output of `channel_id`.
-
-        Monty uses this to decide how to deliver an `lm_to_lm_matrix` edge:
-
-        - Bottom-up: the receiving learning module models the sender as one of
-          its input channels. The sender's output arrives as a percept.
-        - Top-down: the receiving learning module does not model the sender.
-          The sender's output arrives as top-down input.
-
-        Args:
-            channel_id: ID of the sending module, e.g. "learning_module_0".
-
-        Returns:
-            True if `channel_id` is one of this learning module's input channels.
         """
         ...
 
@@ -349,7 +331,8 @@ class RuntimeLearningModule(Protocol):
 
         Returns:
             Learning module messages containing:
-                contexts: dict mapping input_channel to context
+                contexts: dict mapping the receiving learning module ID to the
+                    contexts for it
                 percept: percept message, if any
                 votes: list of vote messages
                 goals: list of proposed goals
@@ -389,10 +372,6 @@ class LearningModule(
 
     @abc.abstractmethod
     def send_out_vote(self) -> Any:
-        pass
-
-    @abc.abstractmethod
-    def has_input_channel(self, channel_id: str) -> bool:
         pass
 
     @abc.abstractmethod

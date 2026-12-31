@@ -42,7 +42,7 @@ telemeter = telemetry.getTelemeter(__name__)
 
 
 class MontyBase(Monty):
-    _lm_contexts: dict[tuple[str, str], Message]
+    _lm_contexts: dict[tuple[str, str], Sequence[Message]]
     """Buffer for context messages.
 
     The key is a tuple of (sender ID, receiver ID) to facilitate point-to-point
@@ -106,7 +106,8 @@ class MontyBase(Monty):
         motor_system: MotorSystem,
         sm_to_agent_dict: dict[str, str],
         sm_to_lm_matrix: Sequence[Sequence[int]],
-        lm_to_lm_matrix: Sequence[Sequence[int]] | None,
+        lm_to_lm_bottomup_matrix: Sequence[Sequence[int]] | None,
+        lm_to_lm_topdown_matrix: Sequence[Sequence[int]] | None,
         lm_to_lm_vote_matrix: Sequence[Sequence[int]] | None,
         attention_system: AttentionSystem | None = None,
         recurrent_steps: int = 1,
@@ -129,9 +130,13 @@ class MontyBase(Monty):
                 that learning module i receives input from. For now, assume 1:1 mapping.
                 Technically, this is a coupling matrix, but since it is sparse, the
                 argument format is an array of arrays.
-            lm_to_lm_matrix: just like sm_to_lm_matrix, but describes coupling
-                between learning modules where one lms output becomes another lms input.
-                The output of an lm needs to be the same format as its input.
+            lm_to_lm_bottomup_matrix: just like sm_to_lm_matrix, but describes
+                coupling between learning modules where one lms output becomes
+                another lms input. The output of an lm needs to be the same format
+                as its input.
+            lm_to_lm_topdown_matrix: `lm_to_lm_topdown_matrix[i]` lists the
+                learning modules whose contexts learning module i receives. Assumes
+                no top-down connections if `None` is passed.
             lm_to_lm_vote_matrix: describes lateral coupling between learning
                 modules. This matrix is used for voting. Assumes no lateral voting if
                 `None` is passed.
@@ -152,7 +157,8 @@ class MontyBase(Monty):
         self.motor_system = motor_system
         self.sm_to_agent_dict = sm_to_agent_dict
         self.sm_to_lm_matrix = sm_to_lm_matrix
-        self.lm_to_lm_matrix = lm_to_lm_matrix
+        self.lm_to_lm_bottomup_matrix = lm_to_lm_bottomup_matrix
+        self.lm_to_lm_topdown_matrix = lm_to_lm_topdown_matrix
         self.lm_to_lm_vote_matrix = lm_to_lm_vote_matrix
 
         if self.sm_to_lm_matrix is None:
@@ -187,11 +193,22 @@ class MontyBase(Monty):
         )
 
         self._lm_contexts = {}
-        self._lm_context_inputs = {}  # TODO: populate top-down connectivity
+        self._lm_context_inputs = {}
+        for lm_receive_idx, lm_send_indices in enumerate(
+            self.lm_to_lm_topdown_matrix or []
+        ):
+            self._lm_context_inputs[
+                self.learning_modules[lm_receive_idx].learning_module_id
+            ] = [
+                self.learning_modules[lm_send_idx].learning_module_id
+                for lm_send_idx in lm_send_indices
+            ]
         self._lm_goals = {}
         self._lm_percepts = {}
         self._lm_percept_inputs = {}
-        for lm_send_indx, lm_receive_indices in enumerate(self.lm_to_lm_matrix or []):
+        for lm_send_indx, lm_receive_indices in enumerate(
+            self.lm_to_lm_bottomup_matrix or []
+        ):
             self._lm_percept_inputs[
                 self.learning_modules[lm_send_indx].learning_module_id
             ] = [
@@ -382,9 +399,9 @@ class MontyBase(Monty):
             learning_module_ids = self._lm_context_inputs.get(lm.learning_module_id, [])
             lm_contexts: list[Message] = []
             for lm_id in learning_module_ids:
-                context = self._lm_contexts.get((lm_id, lm.learning_module_id))
-                if context is not None:
-                    lm_contexts.append(context)
+                lm_contexts.extend(
+                    self._lm_contexts.get((lm_id, lm.learning_module_id), [])
+                )
 
             # TODO: Stop putting experiment data into learning modules in order to log
             #       experiment outcomes. This code also highlights how **contingent**
@@ -594,7 +611,8 @@ class MontyBase(Monty):
             lm_dict=lm_dict,
             sm_dict=sm_dict,
             motor_system_dict=motor_system_dict,
-            lm_to_lm_matrix=self.lm_to_lm_matrix,
+            lm_to_lm_bottomup_matrix=self.lm_to_lm_bottomup_matrix,
+            lm_to_lm_topdown_matrix=self.lm_to_lm_topdown_matrix,
             lm_to_lm_vote_matrix=self.lm_to_lm_vote_matrix,
             sm_to_lm_matrix=self.sm_to_lm_matrix,
             attention_system_dict=attention_system_dict,

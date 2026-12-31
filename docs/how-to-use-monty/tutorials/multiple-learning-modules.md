@@ -65,7 +65,7 @@ sm_to_lm_matrix:
 - - 2
 - - 3
 - - 4
-lm_to_lm_matrix: null
+lm_to_lm_bottomup_matrix: null
 lm_to_lm_vote_matrix:
 - - 1
   - 2

@@ -382,7 +382,7 @@ class EvidenceGraphLM(GraphLM):
         self,
         ctx: RuntimeContext,  # noqa: ARG002
     ) -> LearningModuleMessages:
-        contexts: dict[str, Message] = {}
+        contexts = self._top_down_contexts()
         percept = self.get_output()
         # TODO: Fix voting, currently there is no common voting message format
         votes = self.send_out_vote()
@@ -511,123 +511,128 @@ class EvidenceGraphLM(GraphLM):
             }
         return vote
 
-    def receive_top_down(self, messages: Sequence[Message]) -> None:
-        """Bias the hypotheses of the objects sent in the top-down messages.
+    def _apply_contexts(self, lm_contexts: Collection[Message]) -> None:
+        """Bias the hypotheses of the objects that the contexts name.
+
+        A context is the output a higher-level learning module expects from this
+        one: an object, its pose and a location in its model. It was sent on the
+        previous step, so its location lags the hypotheses by one displacement.
 
         Args:
-            messages: Top-down input from the higher-level learning modules.
+            lm_contexts: Contexts from the higher-level learning modules.
         """
-        if self.buffer.get_num_observations_on_object() > 0:
-            messages_by_graph = {}
-            for graph_id in self.get_all_known_object_ids():
-                # Messages name the object by its hashed ID, and the hash is
-                # one-way, so we hash our own graph ID to compare.
-                object_id = self._object_id_to_features(graph_id)
-                graph_messages = [
-                    message
-                    for message in messages
-                    if message.non_morphological_features["object_id"] == object_id
-                ]
-                if graph_messages:
-                    messages_by_graph[graph_id] = graph_messages
-            self._for_each_object(
-                lambda graph_id: self._update_evidence_with_top_down(
-                    messages_by_graph[graph_id], graph_id
-                ),
-                list(messages_by_graph),
-            )
-            logger.debug("Updating possible matches after top-down input")
-            self.possible_matches = self._threshold_possible_matches()
-            self.current_mlh = self._calculate_most_likely_hypothesis()
+        contexts_by_graph = {}
+        for graph_id in self.get_all_known_object_ids():
+            if (
+                graph_id not in self._hypotheses
+                or len(self._hypotheses[graph_id].evidence) == 0
+            ):
+                continue
+            # Contexts name the object by its hashed ID, and the hash is
+            # one-way, so we hash our own graph ID to compare.
+            object_id = self._object_id_to_features(graph_id)
+            graph_contexts = [
+                context
+                for context in lm_contexts
+                if context.non_morphological_features["object_id"] == object_id
+            ]
+            if graph_contexts:
+                contexts_by_graph[graph_id] = graph_contexts
+        self._for_each_object(
+            lambda graph_id: self._update_evidence_with_top_down(
+                contexts_by_graph[graph_id], graph_id
+            ),
+            list(contexts_by_graph),
+        )
 
-    def send_top_down(self, receiver_id: str) -> list[Message]:
-        """Create top-down messages to be sent to the receiver LL-LM.
+    def _top_down_contexts(self) -> dict[str, list[Message]]:
+        """Predict the output of the learning modules this one models.
 
         A higher-level learning module models a lower-level one as an input channel,
         so each node of that channel graph stores what the lower-level learning module
         inferred there: the child object's ID, the child's sensor location relative to
         the child's own reference frame (`location_rel_model`), and the child object's
-        pose. Top-down messages send that information back to the child.
+        pose. Contexts send that information back to the child.
 
         Every hypothesis of a recognized object whose scaled evidence is above
-        `top_down_evidence_threshold` contributes one message. Hypotheses further
-        than `max_match_distance` from any node of the channel graph are skipped.
-
-        Args:
-            receiver_id: ID of the lower-level learning module the top-down message is
-                for.
+        `top_down_evidence_threshold` contributes one context per learning module
+        channel. Hypotheses further than `max_match_distance` from any node of the
+        channel graph are skipped.
 
         Returns:
-            One message per confident hypothesis.
+            The contexts for each lower-level learning module, keyed by its ID.
         """
+        contexts: dict[str, list[Message]] = {}
         if (
             self.buffer.get_num_observations_on_object() < 1
             or not self.buffer.get_last_obs_processed()
             or self.terminal_state != "match"
         ):
-            return []
+            return contexts
 
         evidences_by_graph = {
             graph_id: hyp.evidence for graph_id, hyp in self._hypotheses.items()
         }
         evidences = get_scaled_evidences(evidences_by_graph)
-        messages = []
         for graph_id, scaled_evidence in evidences.items():
-            channels = self.graph_memory.get_input_channels_in_graph(graph_id)
-            if receiver_id not in channels:
-                continue
             hyp_ids = np.where(scaled_evidence > self.top_down_evidence_threshold)[0]
             if len(hyp_ids) == 0:
                 continue
             hypotheses = self._hypotheses[graph_id]
             locations = hypotheses.locations[hyp_ids]
 
-            graph = self.graph_memory.get_graph(graph_id, receiver_id)
-            node_ids = graph.find_nearest_neighbors(locations, num_neighbors=1)
-            on_graph = (
-                np.linalg.norm(graph.pos[node_ids] - locations, axis=1)
-                <= self.max_match_distance
-            )
-            hyp_ids, node_ids = hyp_ids[on_graph], node_ids[on_graph]
-            if len(hyp_ids) == 0:
-                continue
-
-            object_ids = graph.get_values_for_feature("object_id")
-            child_locations = graph.get_values_for_feature("location_rel_model")
-            child_poses = graph.get_values_for_feature("pose_vectors")
-            fully_defined = graph.get_values_for_feature("pose_fully_defined")
-
-            for hyp_id, node_id in zip(hyp_ids, node_ids, strict=True):
-                messages.append(
-                    Message(
-                        # Already in the receiver's model reference frame
-                        location=child_locations[node_id],
-                        morphological_features={
-                            "pose_vectors": OrientationMatrix(
-                                child_poses[node_id].reshape(3, 3)
-                                @ hypotheses.poses[hyp_id]
-                            ),
-                            # Stored as float and averaged within a voxel in
-                            # `GridObjectModel`, so values lie in [0, 1].
-                            "pose_fully_defined": bool(
-                                fully_defined[node_id, 0] >= 0.5
-                            ),
-                        },
-                        non_morphological_features={
-                            "object_id": int(np.rint(object_ids[node_id, 0]))
-                        },
-                        confidence=float(
-                            np.clip(
-                                hypotheses.evidence[hyp_id] / len(self.buffer), 0, 1
-                            )
-                        ),
-                        pass_message=True,
-                        process_features_in_lm=True,
-                        sender_id=self.learning_module_id,
-                        sender_type="LM",
-                    )
+            for receiver_id in self.graph_memory.get_input_channels_in_graph(graph_id):
+                graph = self.graph_memory.get_graph(graph_id, receiver_id)
+                # Only a learning module's output has an object ID, so this skips
+                # the sensor module channels.
+                if "object_id" not in graph.feature_mapping:
+                    continue
+                node_ids = graph.find_nearest_neighbors(locations, num_neighbors=1)
+                on_graph = (
+                    np.linalg.norm(graph.pos[node_ids] - locations, axis=1)
+                    <= self.max_match_distance
                 )
-        return messages
+
+                object_ids = graph.get_values_for_feature("object_id")
+                child_locations = graph.get_values_for_feature("location_rel_model")
+                child_poses = graph.get_values_for_feature("pose_vectors")
+                fully_defined = graph.get_values_for_feature("pose_fully_defined")
+
+                for hyp_id, node_id in zip(
+                    hyp_ids[on_graph], node_ids[on_graph], strict=True
+                ):
+                    contexts.setdefault(receiver_id, []).append(
+                        Message(
+                            # Already in the receiver's model reference frame
+                            location=child_locations[node_id],
+                            morphological_features={
+                                "pose_vectors": OrientationMatrix(
+                                    child_poses[node_id].reshape(3, 3)
+                                    @ hypotheses.poses[hyp_id]
+                                ),
+                                # Stored as float and averaged within a voxel in
+                                # `GridObjectModel`, so values lie in [0, 1].
+                                "pose_fully_defined": bool(
+                                    fully_defined[node_id, 0] >= 0.5
+                                ),
+                            },
+                            non_morphological_features={
+                                "object_id": int(np.rint(object_ids[node_id, 0]))
+                            },
+                            confidence=float(
+                                np.clip(
+                                    hypotheses.evidence[hyp_id] / len(self.buffer),
+                                    0,
+                                    1,
+                                )
+                            ),
+                            pass_message=True,
+                            process_features_in_lm=True,
+                            sender_id=self.learning_module_id,
+                            sender_type="LM",
+                        )
+                    )
+        return contexts
 
     def get_output(self) -> Message:
         """Return the most likely hypothesis in same format as LM input.

@@ -439,7 +439,8 @@ class MontyExperiment:
 
         # Create mapping between sensor modules, learning modules and agents
         sm_to_lm_matrix = instantiate(config.pop("sm_to_lm_matrix"))
-        lm_to_lm_matrix = instantiate(config.pop("lm_to_lm_matrix"))
+        lm_to_lm_bottomup_matrix = instantiate(config.pop("lm_to_lm_bottomup_matrix"))
+        lm_to_lm_topdown_matrix = instantiate(config.pop("lm_to_lm_topdown_matrix"))
         lm_to_lm_vote_matrix = instantiate(config.pop("lm_to_lm_vote_matrix"))
         sm_to_agent_dict = instantiate(config.pop("sm_to_agent_dict"))
 
@@ -458,7 +459,8 @@ class MontyExperiment:
             motor_system=motor_system,
             sm_to_agent_dict=sm_to_agent_dict,
             sm_to_lm_matrix=sm_to_lm_matrix,
-            lm_to_lm_matrix=lm_to_lm_matrix,
+            lm_to_lm_bottomup_matrix=lm_to_lm_bottomup_matrix,
+            lm_to_lm_topdown_matrix=lm_to_lm_topdown_matrix,
             lm_to_lm_vote_matrix=lm_to_lm_vote_matrix,
             attention_system=attention_system,
             # Pass any leftover configuration parameters downstream to monty_class

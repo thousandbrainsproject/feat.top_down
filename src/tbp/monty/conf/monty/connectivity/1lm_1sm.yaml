@@ -5,5 +5,6 @@ sm_to_agent_dict:
   view_finder: agent_id_0
 sm_to_lm_matrix:
 - - 0
-lm_to_lm_matrix: null
+lm_to_lm_bottomup_matrix: null
+lm_to_lm_topdown_matrix: null
 lm_to_lm_vote_matrix: null
