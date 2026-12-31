@@ -155,9 +155,6 @@ class EvidenceGraphLM(GraphLM):
         vote_evidence_threshold: Only send votes that have a scaled evidence above
             this threshold. Vote evidences are in the range of [-1, 1] so the threshold
             should not be outside this range.
-        top_down_evidence_threshold: Only send top-down messages from hypotheses whose
-            scaled evidence is above this threshold. Scaled evidences are in the range
-            of [-1, 1] so the threshold should not be outside this range.
         past_weight: How much should the evidence accumulated so far be weighted
             when combined with the evidence from the most recent observation.
         present_weight: How much should the current evidence be weighted when added
@@ -221,7 +218,8 @@ class EvidenceGraphLM(GraphLM):
         settling_steps: Number of steps in a row with an unchanged top set until
             the output confidence equals the raw confidence.
         output_confidence_threshold: Output confidence from which the learning
-            module passes its output on to other learning modules.
+            module passes its output on to other learning modules, and from which
+            a hypothesis sends a top-down context.
 
     Model Attributes:
         max_graph_size: Maximum size of a graph in meters. Any observations that fall
@@ -267,7 +265,6 @@ class EvidenceGraphLM(GraphLM):
         feature_evidence_increment: int = 1,
         evidence_threshold_config: float | str = "all",
         vote_evidence_threshold: float = 0.8,
-        top_down_evidence_threshold: float = 0.8,
         past_weight: float = 1,
         present_weight: float = 1,
         vote_weight: float = 1,
@@ -308,7 +305,6 @@ class EvidenceGraphLM(GraphLM):
         self.feature_evidence_increment = feature_evidence_increment
         self.evidence_threshold_config = evidence_threshold_config
         self.vote_evidence_threshold = vote_evidence_threshold
-        self.top_down_evidence_threshold = top_down_evidence_threshold
         # ------ Weighting Params ------
         self.feature_weights = feature_weights
         self.past_weight = past_weight
@@ -587,10 +583,9 @@ class EvidenceGraphLM(GraphLM):
         the child's own reference frame (`location_rel_model`), and the child object's
         pose. Contexts send that information back to the child.
 
-        Every hypothesis of a recognized object whose scaled evidence is above
-        `top_down_evidence_threshold` contributes one context per learning module
-        channel. Hypotheses further than `max_match_distance` from any node of the
-        channel graph are skipped.
+        Every hypothesis whose output confidence reaches `output_confidence_threshold`
+        contributes one message per learning module channel. Hypotheses further than
+        `max_match_distance` from any node of the channel graph are skipped.
 
         Returns:
             The contexts for each lower-level learning module, keyed by its ID.
@@ -599,16 +594,14 @@ class EvidenceGraphLM(GraphLM):
         if (
             self.buffer.get_num_observations_on_object() < 1
             or not self.buffer.get_last_obs_processed()
-            or self.terminal_state != "match"
         ):
             return contexts
 
-        evidences_by_graph = {
-            graph_id: hyp.evidence for graph_id, hyp in self._hypotheses.items()
-        }
-        evidences = get_scaled_evidences(evidences_by_graph)
-        for graph_id, scaled_evidence in evidences.items():
-            hyp_ids = np.where(scaled_evidence > self.top_down_evidence_threshold)[0]
+        output_confidences = self._confidence_tracker.output_confidences(
+            self._hypotheses
+        )
+        for graph_id, confidences in output_confidences.items():
+            hyp_ids = np.flatnonzero(confidences >= self._output_confidence_threshold)
             if len(hyp_ids) == 0:
                 continue
             hypotheses = self._hypotheses[graph_id]
@@ -652,13 +645,7 @@ class EvidenceGraphLM(GraphLM):
                             non_morphological_features={
                                 "object_id": int(np.rint(object_ids[node_id, 0]))
                             },
-                            confidence=float(
-                                np.clip(
-                                    hypotheses.evidence[hyp_id] / len(self.buffer),
-                                    0,
-                                    1,
-                                )
-                            ),
+                            confidence=float(confidences[hyp_id]),
                             pass_message=True,
                             process_features_in_lm=True,
                             sender_id=self.learning_module_id,
