@@ -39,13 +39,6 @@ class NoMatchingDisplacementGraphLM(DisplacementGraphLM):
     ) -> None:
         """Skip matching. The percepts are already in the buffer."""
 
-    def update_terminal_condition(self) -> None:
-        """Leave the terminal state as it is.
-
-        This learning module has no hypotheses to check, so it never reaches "match"
-        or "no_match" on its own.
-        """
-
 
 class NoMatchingEvidenceGraphLM(EvidenceGraphLM):
     """An `EvidenceGraphLM` that buffers its percepts and never updates hypotheses.
@@ -63,10 +56,3 @@ class NoMatchingEvidenceGraphLM(EvidenceGraphLM):
         first_movement_detected: bool,
     ) -> None:
         """Skip matching. The percepts are already in the buffer."""
-
-    def update_terminal_condition(self) -> None:
-        """Leave the terminal state as it is.
-
-        This learning module has no hypotheses to check, so it never reaches "match"
-        or "no_match" on its own.
-        """

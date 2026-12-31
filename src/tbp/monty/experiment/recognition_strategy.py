@@ -342,20 +342,10 @@ class ObjectRecognition(RecognitionStrategy):
 
 
 class TerminalConditions(RecognitionStrategy):
-    """The learning modules reach a terminal state after `min_steps` matching steps.
+    """The learning modules meet the match criterion after `min_steps` matching steps.
 
-    Terminal conditions include:
-    - all learning modules have reached "no_match"
-    - the configured `match_criterion` is satisfied by the output confidences of
-      the learning modules
-
-    Nothing is checked until `matching_steps > min_steps`.
-
-    Note:
-        In the future we may want to allow ending an episode when all states are
-        either match or no_match. Right now, the match lms will have to convince the
-        no_match lms of their detected object and pose for the episode to end which
-        may be more difficult if not all LMs know about all objects.
+    The configured `match_criterion` is checked against the output confidences of
+    the learning modules. Nothing is checked until `matching_steps > min_steps`.
     """
 
     _match_criterion: Criterion

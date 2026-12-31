@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Sequence
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -80,16 +80,9 @@ class MontyForGraphMatching(MontyBase):
         logger.debug(f"Matches after voting (LM {lm_id}): {lm.get_possible_matches()}")
 
     def update_stats_after_vote(self, lm):
-        """Add voting stats to buffer and check individual terminal condition."""
+        """Add voting stats to buffer."""
         stats = lm.collect_stats_to_save()
         lm.buffer.update_last_stats_entry(stats)
-        num_matches = len(lm.get_possible_matches())
-        if num_matches == 0:
-            lm.set_individual_ts(terminal_state="no_match")
-        elif num_matches > 0 and lm.terminal_state == "no_match":
-            # Allow LM to recover from no_match state if votes from other LMs have
-            # made it have possible matches now.
-            lm.set_individual_ts(terminal_state=None)
 
     def check_if_any_lms_updated(self) -> bool:
         """True if any LM received sensory information on the current episode step.
@@ -278,7 +271,6 @@ class GraphLM(LearningModule):
     possible_paths: dict[str, Any]
     detected_rotation_r: Rotation | None
     primary_target: str | None
-    terminal_state: Literal["match", "no_match", "time_out"] | None
 
     def __init__(self, initialize_base_modules: bool = True) -> None:
         """Initialize general Learning Module based on graphs.
@@ -307,16 +299,13 @@ class GraphLM(LearningModule):
         self.possible_paths = {}
         # Will always be set during experiment setup, just setting here for unit tests
         self.has_detailed_logger = False
-        self.symmetry_evidence = 0
 
         # TODO: make this part of `__init__()` after `reset_stm()` is removed.
         self._init_GraphLM()
 
     def _init_GraphLM(self) -> None:  # noqa: N802
         self._goals = []
-        self.terminal_state = None
         self.detected_object = None
-        self.detected_pose = [None for _ in range(7)]
         self.detected_rotation_r = None
 
     def init_from_ltm(self) -> None:
@@ -416,9 +405,6 @@ class GraphLM(LearningModule):
         self._compute_possible_matches(
             ctx, feature_percepts, first_movement_detected=first_movement_detected
         )
-
-        if len(self.get_possible_matches()) == 0:
-            self.set_individual_ts(terminal_state="no_match")
 
         if self.gsg is not None:
             self.gsg.step(ctx, feature_percepts)
@@ -548,61 +534,7 @@ class GraphLM(LearningModule):
             )
         return AttentionRegion.empty()
 
-    def update_terminal_condition(self) -> None:
-        """Update whether we have reached a terminal condition for this episode."""
-        possible_matches = self.get_possible_matches()
-        # no possible matches
-        if len(possible_matches) == 0:
-            self.set_individual_ts("no_match")
-            if (
-                self.buffer.get_num_observations_on_object() > 0
-            ):  # lm has gotten input during episode
-                self.buffer.stats["detected_location_rel_body"] = (
-                    self.buffer.current_location()
-                )
-        # 1 possible match
-        elif (
-            (
-                self.buffer.get_num_observations_on_object() > 0
-            )  # had observations on object
-            and len(possible_matches) == 1  # We have it narrowed down to 1 object
-        ):
-            object_id = possible_matches[0]
-            pose = self.get_unique_pose_if_available(object_id)
-            if pose is None:  # No pose determined yet
-                if self.terminal_state == "match":
-                    self.set_individual_ts(None)
-                logger.info(f"Pose for {self.learning_module_id} not narrowed down yet")
-            else:
-                self.set_individual_ts("match")
-                logger.info(f"{self.learning_module_id} recognized object {object_id}")
-        # > 1 possible match
-        else:
-            if self.terminal_state == "match":
-                self.set_individual_ts(None)
-            logger.info(f"{self.learning_module_id} did not recognize an object yet.")
-
     # ------------------ Getters & Setters ---------------------
-
-    def set_detected_object(
-        self, terminal_state: Literal["match", "no_match"] | None
-    ) -> None:
-        """Set the current graph ID.
-
-        If we didn't recognize the object this will be new_object{n} where n is
-        len(graph_memory) + 1. Otherwise it is the id of the graph that we recognized.
-        """
-        self.terminal_state = terminal_state
-        logger.debug(f"terminal state: {terminal_state}")
-        if terminal_state is None:  # at beginning of episode
-            graph_id = None
-        elif (terminal_state == "no_match") or len(self.get_possible_matches()) == 0:
-            graph_id = "new_object" + str(len(self.graph_memory))
-        elif terminal_state == "match":
-            graph_id = self.get_possible_matches()[0]
-        else:
-            graph_id = None
-        self.detected_object = graph_id
 
     def get_possible_matches(self) -> list[str]:
         """Get list of current possible objects.
@@ -710,39 +642,7 @@ class GraphLM(LearningModule):
         """
         return self.graph_memory.get_input_channels_in_graph(model_id)
 
-    def get_unique_pose_if_available(self, object_id):
-        """Return a 7d pose array if pose is uniquely identified.
-
-        This method should return a 7d pose array containing the detected
-        object location, rotation and scale if the pose is uniquely identified.
-        If not, it should contain None. This is used in the Monty class to
-        determine whether we have reached a terminal state.
-
-        Returns:
-            7d pose array or None.
-        """
-        raise NotImplementedError("This should be implemented in any subclass.")
-
     # ------------------ Logging & Saving ----------------------
-
-    def set_individual_ts(
-        self, terminal_state: Literal["match", "no_match"] | None
-    ) -> None:
-        logger.info(
-            f"Setting terminal state of {self.learning_module_id} to {terminal_state}"
-        )
-        self.set_detected_object(terminal_state)
-        if terminal_state == "match":
-            logger.info(
-                f"{self.learning_module_id}: "
-                f"Detected {self.detected_object} "
-                f"at location {np.round(self.detected_pose[:3], 3)},"
-                f" rotation {np.round(self.detected_pose[3:6], 3)},"
-                f" and scale {self.detected_pose[6]}"
-            )
-            self.buffer.set_individual_ts(self.detected_object, self.detected_pose)
-        else:
-            self.buffer.set_individual_ts(None, None)
 
     def collect_stats_to_save(self):
         """Get all stats that this LM should store in the buffer for logging.

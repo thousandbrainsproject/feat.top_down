@@ -178,32 +178,15 @@ class EvidenceGraphLM(GraphLM):
             Like vote_weight, it is used as a weight in np.average when past_weight
             and present_weight add up to 1.
 
-    Terminal Condition Attributes:
-        object_evidence_threshold: Minimum required evidence for an object to be
-            recognized. We additionally check that the evidence for this object is
-            significantly higher than for all other objects.
-        x_percent_threshold: Used in two places:
-            1) All objects whose highest evidence is greater than the most likely
-                object's evidence minus x_percent of that evidence are
-                considered possible matches. That means to only have one possible
-                match, no other object can have more evidence than the candidate
-                match's evidence minus x percent of it.
-            2) Within one object, possible poses are considered possible if their
-                evidence is larger than the most likely pose of this object minus x
-                percent of that pose's evidence.
-            # TODO: should we use a separate threshold for within and between objects?
-            If this value is larger, the model is usually more robust to noise and
-            reaches a better performance but also requires a lot more steps to reach a
-            terminal condition, especially if there are many similar objects in the
-            dataset.
-        path_similarity_threshold: How similar do paths have to be to be
-            considered the same in the terminal condition check.
-        pose_similarity_threshold: difference between two poses to be considered
-            unique when checking for the terminal condition (in radians). Also the
-            largest difference between a hypothesis pose and a top-down target pose
-            for the target to boost the hypothesis evidence.
-        required_symmetry_evidence: number of steps with unchanged possible poses
-            to classify an object as symmetric and go into terminal condition.
+    Possible Match Attributes:
+        x_percent_threshold: All objects whose highest evidence is greater than
+            the most likely object's evidence minus x_percent of that evidence are
+            considered possible matches. That means to only have one possible
+            match, no other object can have more evidence than the candidate
+            match's evidence minus x percent of it.
+        pose_similarity_threshold: Largest difference (in radians) between a
+            hypothesis pose and a top-down target pose for the target to boost the
+            hypothesis evidence.
 
     Confidence Attributes:
         relative_temperature: How sharply confidence follows evidence. The
@@ -269,11 +252,8 @@ class EvidenceGraphLM(GraphLM):
         present_weight: float = 1,
         vote_weight: float = 1,
         top_down_weight: float = 1,
-        object_evidence_threshold: int = 1,
         x_percent_threshold: int = 10,
-        path_similarity_threshold: float = 0.1,
         pose_similarity_threshold: float = 0.35,
-        required_symmetry_evidence: int = 5,
         relative_temperature: float = 0.05,
         baseline_evidence: float = 2.0,
         top_set_confidence_threshold: float = 0.2,
@@ -311,12 +291,9 @@ class EvidenceGraphLM(GraphLM):
         self.present_weight = present_weight
         self.vote_weight = vote_weight
         self.top_down_weight = top_down_weight
-        # --- Terminal Condition Params ---
-        self.object_evidence_threshold = object_evidence_threshold
+        # --- Possible Match Params ---
         self.x_percent_threshold = x_percent_threshold
-        self.path_similarity_threshold = path_similarity_threshold
         self.pose_similarity_threshold = pose_similarity_threshold
-        self.required_symmetry_evidence = required_symmetry_evidence
         # --- Model Params ---
         self.max_graph_size = max_graph_size
         # --- Debugging Params ---
@@ -362,7 +339,6 @@ class EvidenceGraphLM(GraphLM):
         self._init_EvidenceGraphLM()
 
     def _init_EvidenceGraphLM(self) -> None:  # noqa: N802
-        self.symmetry_evidence = 0
         self._hypotheses = {}
 
         self.hypotheses_updater.reset()  # FIXME: move reset() logic to __init__()
@@ -725,75 +701,6 @@ class EvidenceGraphLM(GraphLM):
         )
 
     # ------------------ Getters & Setters ---------------------
-    def get_unique_pose_if_available(self, object_id):
-        """Get the most likely pose of an object if narrowed down.
-
-        If there is not one unique possible pose or symmetry detected, return None
-
-        Returns:
-            The pose and scale if a unique pose is available, otherwise None.
-        """
-        possible_object_hypotheses_ids = self.get_possible_hypothesis_ids(object_id)
-        # Only try to determine object pose if the evidence for it is high enough.
-        if len(possible_object_hypotheses_ids) > 0:
-            mlh = self._get_current_mlh()
-
-            # Check if all possible poses are similar
-            pose_is_unique = self._check_for_unique_poses(
-                object_id, possible_object_hypotheses_ids, mlh["rotation"]
-            )
-
-            # Check for symmetry
-            object_hyps = self._hypotheses[object_id]
-            last_possible_object_hypotheses_ids = np.flatnonzero(object_hyps.possible)
-            symmetry_detected = self._check_for_symmetry(
-                last_possible_object_hypotheses_ids=last_possible_object_hypotheses_ids,
-                possible_object_hypotheses_ids=possible_object_hypotheses_ids,
-                # Don't increment symmetry counter if LM didn't process observation
-                increment_evidence=self.buffer.get_last_obs_processed(),
-            )
-            object_hyps.possible[:] = False
-            object_hyps.possible[possible_object_hypotheses_ids] = True
-
-            if pose_is_unique or symmetry_detected:
-                r_inv = mlh["rotation"].inv()
-                r_euler = mlh["rotation"].inv().as_euler("xyz", degrees=True)
-                r_euler = np.round(r_euler, 3) % 360
-
-                pose_and_scale = np.concatenate(
-                    [mlh["location"], r_euler, [mlh["scale"]]]
-                )
-                logger.debug(f"(location, rotation, scale): {pose_and_scale}")
-                # Set LM variables to detected object & pose
-                self.detected_pose = pose_and_scale
-                self.detected_rotation_r = mlh["rotation"]
-                # Log stats to buffer
-                lm_episode_stats = {
-                    "detected_path": mlh["location"],
-                    "detected_location_on_model": mlh["location"],
-                    "detected_location_rel_body": self.buffer.last_location,
-                    "detected_rotation": r_euler,
-                    "detected_rotation_quat": r_inv.as_quat(),
-                    "detected_scale": 1,  # TODO: scale doesn't work yet
-                }
-                self.buffer.add_overall_stats(lm_episode_stats)
-                if symmetry_detected:
-                    symmetry_stats = {
-                        "symmetric_rotations": np.array(object_hyps.poses)[
-                            possible_object_hypotheses_ids
-                        ],
-                        "symmetric_locations": object_hyps.locations[
-                            possible_object_hypotheses_ids
-                        ],
-                    }
-                    self.buffer.add_overall_stats(symmetry_stats)
-                return pose_and_scale
-            logger.debug(f"object {object_id} detected but pose not resolved yet.")
-            return None
-
-        self._hypotheses[object_id].possible[:] = False
-        return None
-
     def _for_each_object(
         self, update: Callable[[str], None], graph_ids: Sequence[str]
     ) -> None:
@@ -919,24 +826,6 @@ class EvidenceGraphLM(GraphLM):
                 graph_id: hyp.poses for graph_id, hyp in self._hypotheses.items()
             }
         return all_poses
-
-    def get_possible_hypothesis_ids(self, object_id: str) -> npt.NDArray[np.int64]:
-        object_evidence_scores = self._hypotheses[object_id].evidence
-        max_obj_evidence = np.max(object_evidence_scores)
-        # TODO: Try out different ways to adapt object_evidence_threshold to number of
-        # steps taken so far and number of objects in memory
-        if max_obj_evidence > self.object_evidence_threshold:
-            x_percent_of_max = max_obj_evidence / 100 * self.x_percent_threshold
-            # Get all pose IDs that have an evidence in the top n%
-            possible_object_hypotheses_ids = np.where(
-                object_evidence_scores > max_obj_evidence - x_percent_of_max
-            )[0]
-            logger.debug(
-                f"possible hpids: {possible_object_hypotheses_ids} for {object_id}"
-            )
-            logger.debug(f"hpid evidence is > {max_obj_evidence} - {x_percent_of_max}")
-            return possible_object_hypotheses_ids
-        return np.empty((0,), dtype=np.int64)
 
     def evidence_for_each_graph(
         self,
@@ -1177,7 +1066,6 @@ class EvidenceGraphLM(GraphLM):
             radius_target_ids = np.expand_dims(radius_target_ids, axis=1)
         within_distance = self._get_node_distance_weights(radius_target_dists) > 0
 
-        # The same angle formula as in _check_for_unique_poses.
         # n is the hypotheses, k their target_nn nearest targets,
         # and i, j the rows and columns of the 3x3 rotation matrices.
         # Summing the elementwise product over i and j gives trace(R_hyp^T @ R_target)
@@ -1217,125 +1105,6 @@ class EvidenceGraphLM(GraphLM):
             poses=target_poses[unmatched_targets],
             graph_id=graph_id,
         )
-
-    def _check_for_unique_poses(
-        self,
-        graph_id,
-        possible_object_hypotheses_ids,
-        most_likely_r,
-    ):
-        """Check if we have the pose of an object narrowed down.
-
-        This method checks two things:
-        - all possible locations are in a radius < path_similarity_threshold
-        - all possible rotations have an angle < pose_similarity_threshold between
-          each other
-        If both are True, return True, else False
-
-        Returns:
-            Whether the pose is unique.
-        """
-        graph_hyps = self._hypotheses[graph_id]
-        possible_locations = np.array(
-            graph_hyps.locations[possible_object_hypotheses_ids]
-        )
-        logger.debug(f"{possible_locations.shape[0]} possible locations")
-
-        center_location = np.mean(possible_locations, axis=0)
-        distances_to_center = np.linalg.norm(
-            possible_locations - center_location, axis=1
-        )
-        location_unique = np.max(distances_to_center) < self.path_similarity_threshold
-        if location_unique:
-            logger.info(
-                "all possible locations are in radius "
-                f"{self.path_similarity_threshold} of {center_location}"
-            )
-
-        possible_rotations = np.array(graph_hyps.poses)[possible_object_hypotheses_ids]
-        logger.debug(f"{possible_rotations.shape[0]} possible rotations")
-
-        # Compute the difference between each rotation matrix in the list of possible
-        # rotations and the most likely rotation in radians.
-        trace = np.trace(
-            most_likely_r.as_matrix().T @ possible_rotations, axis1=1, axis2=2
-        )
-        differences = np.arccos(np.clip((trace - 1) / 2, -1, 1))
-        # Check if none of them differ by more than pose_similarity_threshold
-        rotation_unique = (
-            np.max(np.nan_to_num(differences)) <= self.pose_similarity_threshold
-        )
-
-        return location_unique and rotation_unique
-
-    def _check_for_symmetry(
-        self,
-        last_possible_object_hypotheses_ids: npt.NDArray[np.int64],
-        possible_object_hypotheses_ids: npt.NDArray[np.int64],
-        increment_evidence: bool,
-    ):
-        """Check whether the most likely hypotheses stayed the same over the past steps.
-
-        Since the definition of possible_object_hypotheses is a bit murky and depends
-        on how we set an evidence threshold we check the set overlap here and see if at
-        least 90% of the current hypotheses were also possible on the last step. I'm
-        not sure if this is the best way to check for symmetry...
-
-        Args:
-            last_possible_object_hypotheses_ids: List of IDs of all possible hypotheses
-                from the previous step.
-            possible_object_hypotheses_ids: List of IDs of all possible hypotheses at
-                the current step.
-            increment_evidence: Whether to increment symmetry evidence or not. We
-                may want this to be False for example if we did not receive a new
-                observation.
-
-        Returns:
-            Whether symmetry was detected.
-        """
-        if len(last_possible_object_hypotheses_ids) == 0:
-            return False  # need more steps to meet symmetry condition
-        logger.debug(
-            f"\n\nchecking for symmetry for hp ids {possible_object_hypotheses_ids}"
-            f" with last ids {last_possible_object_hypotheses_ids}"
-        )
-        if increment_evidence:
-            previous_hyps = set(last_possible_object_hypotheses_ids)
-            current_hyps = set(possible_object_hypotheses_ids)
-            hypothesis_overlap = previous_hyps.intersection(current_hyps)
-            if len(hypothesis_overlap) / len(current_hyps) > 0.9:
-                # at least 90% of current possible ids were also in previous ids
-                logger.info("added symmetry evidence")
-                self.symmetry_evidence += 1
-            else:  # has to be consecutive
-                self.symmetry_evidence = 0
-
-        if self._enough_symmetry_evidence_accumulated():
-            logger.info(
-                f"Symmetry detected for hypotheses {possible_object_hypotheses_ids}"
-            )
-            return True
-
-        return False
-
-    def _enough_symmetry_evidence_accumulated(self):
-        """Check if enough evidence for symmetry has been accumulated.
-
-        Note:
-            Code duplication from FeatureGraphMemory
-
-        Returns:
-            Whether enough evidence for symmetry has been accumulated.
-        """
-        return self.symmetry_evidence >= self.required_symmetry_evidence
-
-    def update_terminal_condition(self) -> None:
-        """Check if we have reached a terminal condition for this episode."""
-        if len(self.get_possible_matches()) != 1:
-            # Clears the possible hypotheses by setting all hypotheses values to False.
-            for hyp in self._hypotheses.values():
-                hyp.possible[:] = False
-        super().update_terminal_condition()
 
     def _object_pose_to_features(self, pose: Rotation | None) -> OrientationMatrix:
         """Turn object orientation in Rotation into an OrientationMatrix.
@@ -1573,5 +1342,4 @@ class EvidenceGraphLM(GraphLM):
         stats["evidences"] = {
             graph_id: hyp.evidence for graph_id, hyp in self._hypotheses.items()
         }
-        stats["symmetry_evidence"] = self.symmetry_evidence
         return stats

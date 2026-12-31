@@ -627,10 +627,10 @@ class SelectiveEvidenceLogger(BasicGraphMatchingLogger):
                     "possible_locations_ls": lm.buffer.stats["possible_locations"][-1],
                     # possible rotations don't change over time so no indexing here
                     "possible_rotations_ls": lm.buffer.stats["possible_rotations"],
-                    # Save possible matches, mlh and symmetry evidence for all steps
+                    # Save possible matches, mlh and persistence count for all steps
                     "possible_matches": lm.buffer.stats["possible_matches"],
                     "current_mlh": lm.buffer.stats["current_mlh"],
-                    "symmetry_evidence": lm.buffer.stats["symmetry_evidence"],
+                    "persistence_count": lm.buffer.stats["persistence_count"],
                 }
             )
             buffer_data[f"LM_{i}"] = lm_dict

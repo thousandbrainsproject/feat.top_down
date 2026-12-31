@@ -23,13 +23,11 @@ from tbp.monty.frameworks.models.graph_matching import GraphLM, GraphMemory
 from tbp.monty.frameworks.utils.graph_matching_utils import (
     add_pose_features_to_tolerances,
     get_initial_possible_poses,
-    get_unique_paths,
     possible_sensed_directions,
 )
 from tbp.monty.frameworks.utils.spatial_arithmetics import (
     align_orthonormal_vectors,
     get_angle,
-    get_unique_rotations,
     rotate_pose_vectors,
 )
 from tbp.monty.geometry import Rotation, SurfacePoseVectors
@@ -50,9 +48,7 @@ class FeatureGraphLM(GraphLM):
         max_match_distance: float,
         # TODO: Create a specific type for `tolerances`.
         tolerances: dict[str, dict[str, Any]],
-        path_similarity_threshold: float = 0.1,
         pose_similarity_threshold: float = 0.35,
-        required_symmetry_evidence: int = 5,
         # TODO: Create a specific type for `graph_delta_thresholds`.
         #  Is this the same type as `tolerances`?
         graph_delta_thresholds: dict[str, dict[str, Any]] | None = None,
@@ -72,12 +68,8 @@ class FeatureGraphLM(GraphLM):
                 threshold of 0.001 (determined in remove_close_points). Can also
                 specify thresholds based on e.g. surface normal angle difference, or
                 principal curvature magnitude difference.
-            path_similarity_threshold: How similar do paths have to be
-                considered the same in the terminal condition check.
             pose_similarity_threshold: difference between two poses to be considered
-                unique when checking for the terminal condition (in radians).
-            required_symmetry_evidence: number of steps with unchanged possible poses
-                to classify an object as symmetric and go into terminal condition.
+                unique when logging the possible poses (in radians).
             initial_possible_poses: initial possible poses that should be tested for.
                 In ["uniform", "informed", list]. default = "informed".
             umbilical_num_poses: Number of samples rotations in the direction
@@ -91,9 +83,7 @@ class FeatureGraphLM(GraphLM):
         # are necessary for the algorithm to work.
         self.tolerances = add_pose_features_to_tolerances(tolerances)
         self.max_match_distance = max_match_distance
-        self.path_similarity_threshold = path_similarity_threshold
         self.pose_similarity_threshold = pose_similarity_threshold
-        self.required_symmetry_evidence = required_symmetry_evidence
 
         # TODO: not ideal solution
         self.graph_memory.features_to_use = self.tolerances
@@ -101,14 +91,6 @@ class FeatureGraphLM(GraphLM):
         self.initial_possible_poses = get_initial_possible_poses(initial_possible_poses)
         self.umbilical_num_poses = umbilical_num_poses
         self.possible_poses = {}
-
-        # TODO: make this part of `__init__()` after `reset_stm()` is removed.
-        self._init_FeatureGraphLM()
-
-    def _init_FeatureGraphLM(self) -> None:  # noqa: N802
-        self.symmetry_evidence = 0
-        self.last_unique_poses = None
-        self.last_num_unique_locations = None
 
     def init_from_ltm(self) -> None:
         (
@@ -119,10 +101,6 @@ class FeatureGraphLM(GraphLM):
 
         if self.tolerances is not None:
             self.graph_memory.initialize_feature_arrays()
-
-    def reset_stm(self) -> None:
-        super().reset_stm()
-        self._init_FeatureGraphLM()
 
     def send(
         self,
@@ -254,130 +232,6 @@ class FeatureGraphLM(GraphLM):
                         self._remove_object_from_matches(possible_obj)
 
             self._add_votes_to_buffer_stats(vote_data)
-
-    # ------------------ Getters & Setters ---------------------
-    def get_unique_pose_if_available(self, object_id):
-        """Get the pose of an object if we know it.
-
-        Scale is not implemented.
-
-        Returns:
-            The pose of the object if we know it.
-        """
-        pose_and_scale = None
-
-        r_euler, r = self.get_object_rotation(
-            object_id,
-            get_reverse_r=True,  # since we rotate the displacement and not model
-        )
-        # is None of pose is not resolved yet. A pose is resolved if we either have
-        # one possible location and rotation (with tolerance) or detected symmetry.
-        if r_euler is not None:
-            possible_paths = self.get_possible_paths()[object_id]
-            detected_path = possible_paths[0]
-            model_locs = detected_path
-            current_model_loc = model_locs[-1]
-            scale = self.get_object_scale(object_id)  # NOTE: Scale doesn't work for FM
-            pose_and_scale = np.concatenate([current_model_loc, r_euler[0], [scale]])
-            logger.debug(f"(location, rotation, scale): {pose_and_scale}")
-
-            # Update own state
-            self.detected_pose = pose_and_scale
-            self.detected_rotation_r = r[0]
-            # Update buffer stats
-            lm_episode_stats = {
-                "detected_path": detected_path,
-                "detected_location_on_model": current_model_loc,
-                "detected_location_rel_body": self.buffer.current_location(),
-                "detected_rotation": r_euler[0],
-                "detected_rotation_quat": [rot.as_quat() for rot in r],
-                "detected_scale": scale,
-            }
-            self.buffer.add_overall_stats(lm_episode_stats)
-            if self._enough_symmetry_evidence_accumulated():
-                symmetry_stats = {
-                    "symmetric_rotations": self.last_unique_poses,
-                    "symmetric_locations": np.array(possible_paths)[:, -1],
-                }
-                self.buffer.add_overall_stats(symmetry_stats)
-        return pose_and_scale
-
-    def get_object_rotation(self, graph_id, get_reverse_r=False):
-        """Get the rotation of an object from the possible poses if resolved.
-
-        This first checks whether we have recognized a unique pose of the object
-        or if a symmetry is detected. If one of the two is true it returns the unique
-        rotation(s), otherwise returns None.
-
-        Args:
-            graph_id: The object to check poses for.
-            get_reverse_r: Whether to get the rotation that turns the model such
-                that it would produce the sensed_displacements (False) or the rotation
-                needed to turn the sensed_displacements into the model displacements.
-
-        Returns:
-            The rotation of the object if we know it.
-        """
-        unique_locations = self._get_possible_recent_paths(graph_id)
-        location_is_unique = len(unique_locations) == 1
-        all_poses = self.possible_poses[graph_id]
-        euler_poses, unique_poses = get_unique_rotations(
-            all_poses, self.pose_similarity_threshold, get_reverse_r
-        )
-        rotation_is_unique = len(unique_poses) == 1
-        symmetry_detected = self._check_for_symmetry(
-            np.array(euler_poses), len(unique_locations)
-        )
-
-        assert not (location_is_unique and rotation_is_unique and symmetry_detected)
-
-        if (location_is_unique and rotation_is_unique) or symmetry_detected:
-            return euler_poses, unique_poses
-
-        self.last_unique_poses = np.array(euler_poses)
-        self.last_num_unique_locations = len(unique_locations)
-
-        return None, None
-
-    def _check_for_symmetry(self, current_unique_poses, num_unique_locations):
-        """Check for symmetry and update symmetry evidence count.
-
-        Check if the last possible poses are the same as the current ones. This is
-        taken as evidence for a symmetry in the object (poses are consistent with
-        n successive observations).
-
-        Returns:
-            Whether symmetry was detected.
-        """
-        if self.last_unique_poses is None:
-            return False  # need more steps to meet symmetry condition
-
-        # Check if number of unique locations and poses has changed since the last step
-        if (num_unique_locations == self.last_num_unique_locations) and (
-            len(current_unique_poses) == len(self.last_unique_poses)
-        ):
-            # Check if the possible rotations are still the same
-            equals = np.equal(current_unique_poses, self.last_unique_poses)
-            if np.hstack(equals).all():
-                self.symmetry_evidence += 1
-            else:  # has to be consecutive
-                self.symmetry_evidence = 0
-        else:  # has to be consecutive
-            self.symmetry_evidence = 0
-
-        if self._enough_symmetry_evidence_accumulated():
-            logger.info(f"Symmetry detected for poses {current_unique_poses}")
-            return True
-
-        return False
-
-    def _enough_symmetry_evidence_accumulated(self):
-        """Check if enough evidence for symmetry has been accumulated.
-
-        Returns:
-            Whether enough evidence for symmetry has been accumulated.
-        """
-        return self.symmetry_evidence >= self.required_symmetry_evidence
 
     # ======================= Private ==========================
 
@@ -629,34 +483,6 @@ class FeatureGraphLM(GraphLM):
 
     # ------------------------ Helper --------------------------
 
-    def _get_possible_recent_paths(self, object_id, n_back=4):
-        """Return n_back steps of the current possible unique paths.
-
-        sometimes it happens that two paths and up on the same trajectory
-        (I think because of matching to nodes that are nearby and not exactly
-        at the current location). This deals with that because otherwise we
-        never reach the stopping condition.
-
-        Args:
-            object_id: Object ID for which to return the paths.
-            n_back: Number of recent locations to return.
-
-        Returns:
-            List of possible, unique, recent paths
-        """
-        possible_paths = self.get_possible_paths()[object_id]
-
-        if len(np.array(possible_paths).shape) == 1:
-            unique_recent_paths = np.array(possible_paths)
-        else:
-            if np.array(possible_paths).shape[1] <= n_back:
-                n_back = 0
-            recent_paths = np.array(possible_paths)[:, -n_back:]
-            unique_recent_paths = get_unique_paths(
-                recent_paths, threshold=self.path_similarity_threshold
-            )
-        return unique_recent_paths
-
     def _get_informed_possible_poses(
         self,
         ctx: RuntimeContext,
@@ -714,7 +540,6 @@ class FeatureGraphLM(GraphLM):
     def _add_detailed_stats(self, stats):
         stats["possible_paths"] = self.get_possible_paths()
         stats["possible_poses"] = self.get_possible_poses()
-        stats["symmetry_evidence"] = self.symmetry_evidence
         return stats
 
 
