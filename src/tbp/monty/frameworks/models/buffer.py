@@ -73,12 +73,6 @@ class FeatureAtLocationBuffer:
             "detected_rotation": None,
             "detected_rotation_quat": None,
             "detected_scale": None,
-            "symmetric_rotations": None,
-            "symmetric_locations": None,
-            "individual_ts_reached_at_step": None,
-            "individual_ts_object": None,
-            "individual_ts_pose": None,
-            "symmetric_rotations_ts": None,
             "time": [],
             "lm_processed_steps": [],  # List of booleans that records whether a step
             # of the Monty model is associated with processing by the learning
@@ -436,17 +430,6 @@ class FeatureAtLocationBuffer:
             f"Available channels: {all_channels}. "
             f"Channel sender types: {self.channel_sender_types}"
         )
-
-    def set_individual_ts(self, object_id, pose):
-        """Update self.stats with the individual LMs terminal state."""
-        # Only log first time terminal condition is met
-        if self.stats["individual_ts_reached_at_step"] is None:
-            self.stats["individual_ts_reached_at_step"] = self.get_num_processed_steps()
-            self.stats["individual_ts_object"] = object_id
-            self.stats["individual_ts_pose"] = pose
-            self.stats["individual_ts_rot"] = self.stats["detected_rotation_quat"]
-            # If no symmetry was detected, this will be None.
-            self.stats["symmetric_rotations_ts"] = self.stats["symmetric_rotations"]
 
     def _global_on_object_mask(self) -> npt.NDArray[np.bool_]:
         """Get indices of steps where at least one input was on the object.

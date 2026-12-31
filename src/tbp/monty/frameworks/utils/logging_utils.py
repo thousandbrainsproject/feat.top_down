@@ -29,7 +29,6 @@ from tbp.monty.experiment.primary_target import PrimaryTarget
 from tbp.monty.frameworks.models.abstract_monty_classes import Monty
 from tbp.monty.frameworks.utils.spatial_arithmetics import (
     get_unique_rotations,
-    rotations_to_quats,
 )
 from tbp.monty.geometry import Rotation
 
@@ -569,9 +568,6 @@ def get_graph_lm_episode_stats(lm):
     result = None
     possible_matches = []
     rotation_error = None
-    individual_ts_step = None
-    individual_ts_perf = "patch_off_object"
-    individual_ts_rotation_error = None
 
     if (
         len(lm.buffer.on_object) > 0 and lm.buffer.on_object[0] != 0
@@ -580,8 +576,6 @@ def get_graph_lm_episode_stats(lm):
 
         location = np.array(lm.buffer.current_location())
         possible_matches = lm.get_possible_matches()
-        primary_performance = lm.terminal_state
-        stepwise_performance = lm.terminal_state
         result = lm.detected_object
         if len(possible_matches) == 0:
             primary_performance = "no_match"
@@ -589,84 +583,18 @@ def get_graph_lm_episode_stats(lm):
         elif lm.primary_target == "no_label":
             primary_performance = "no_label"
             stepwise_performance = "no_label"
-        # Exactly one match
-        elif primary_performance == "match":
-            target_to_graph = lm.graph_id_to_target[lm.detected_object]
-            if lm.primary_target in target_to_graph:
-                primary_performance = "correct"
-                if lm.buffer.stats["symmetric_rotations"] is not None:
-                    # Invert them since these are possible poses to rotate displacement
-                    # not the object rotations.
-                    detected_rotation = rotations_to_quats(
-                        lm.buffer.stats["symmetric_rotations"], invert=True
-                    )
-                else:
-                    detected_rotation = lm.buffer.stats["detected_rotation_quat"]
-                rotation_error = np.round(
-                    compute_pose_error(
-                        Rotation.from_quat(detected_rotation),
-                        Rotation.from_quat(lm.primary_target_rotation_quat),
-                        return_degrees=True,
-                    ),
-                    4,
-                )
-            else:
-                primary_performance = "confused"
-
-            if lm.stepwise_target_object in target_to_graph:
-                stepwise_performance = "correct"
-                # TODO eventually add rotation and translation error
-            else:
-                stepwise_performance = "confused"
-
-        elif primary_performance == "time_out":
+        else:
+            # An LM that is on the object starts as timed out. The statistics of
+            # an LM with a most likely hypothesis turn this into its final label.
+            primary_performance = "time_out"
+            stepwise_performance = "time_out"
             result = possible_matches  # FIXME: not compatible with wandb logging
             if len(possible_matches) == 1:
                 primary_performance = "pose_time_out"
                 stepwise_performance = "pose_time_out"
 
-        individual_ts_perf = "time_out"
-        # TODO eventually consider adding stepwise stats for the below
-        if lm.buffer.stats["individual_ts_reached_at_step"] is not None:
-            individual_ts_step = lm.buffer.stats["individual_ts_reached_at_step"]
-            if lm.buffer.stats["individual_ts_object"] is None:
-                individual_ts_perf = "no_match"
-            else:
-                target_to_graph = lm.graph_id_to_target[
-                    lm.buffer.stats["individual_ts_object"]
-                ]
-                if lm.primary_target in target_to_graph:
-                    individual_ts_perf = "correct"
-                    if lm.buffer.stats["symmetric_rotations_ts"] is not None:
-                        detected_rotation_ts = rotations_to_quats(
-                            lm.buffer.stats["symmetric_rotations_ts"],
-                            invert=True,
-                        )
-                    else:
-                        detected_rotation_ts = lm.buffer.stats["individual_ts_rot"]
-                    individual_ts_rotation_error = np.round(
-                        compute_pose_error(
-                            Rotation.from_quat(detected_rotation_ts),
-                            Rotation.from_quat(lm.primary_target_rotation_quat),
-                            return_degrees=True,
-                        ),
-                        4,
-                    )
-                else:
-                    individual_ts_perf = "confused"
-
     relative_time = np.diff(np.array(lm.buffer.stats["time"]), prepend=0)
     lm.buffer.stats["relative_time"] = relative_time
-
-    detected_pose = lm.detected_pose
-    if detected_pose is not None:
-        detected_location = detected_pose[:3]
-        detected_rotation = detected_pose[3:6]
-        detected_scale = detected_pose[6]
-    else:
-        detected_location = None
-        detected_rotation = None
-        detected_scale = None
 
     stats = {
         "primary_performance": primary_performance,
@@ -678,15 +606,8 @@ def get_graph_lm_episode_stats(lm):
         # objects is not easily specified/recovered
         "rotation_error": rotation_error,
         "num_possible_matches": len(possible_matches),
-        "detected_location": detected_location,
-        "detected_rotation": detected_rotation,
-        "detected_scale": detected_scale,
         "location_rel_body": location,
         "detected_path": lm.buffer.stats["detected_path"],
-        "symmetry_evidence": lm.symmetry_evidence,
-        "individual_ts_reached_at_step": individual_ts_step,
-        "individual_ts_performance": individual_ts_perf,
-        "individual_ts_rotation_error": individual_ts_rotation_error,
         "time": np.sum(lm.buffer.stats["relative_time"]),
     }
 
@@ -744,6 +665,7 @@ def get_stats_per_lm(
     matching_steps: int,
     target: PrimaryTarget,
     episode_seed: int,
+    matched_lms: frozenset[str],
 ) -> dict[str, dict[str, Any]]:
     """Loop through lms and get stats.
 
@@ -753,6 +675,8 @@ def get_stats_per_lm(
         matching_steps: number of matching steps taken in the episode
         target: target object
         episode_seed: RNG seed used for the episode
+        matched_lms: ids of the LMs that reached the match threshold when the
+            episode ended
 
     Returns:
         performance_dict: dict with stats per lm
@@ -762,7 +686,9 @@ def get_stats_per_lm(
     for i, lm in enumerate(model.learning_modules):
         lm_stats = get_graph_lm_episode_stats(lm)
         if hasattr(lm, "hypotheses_updater"):
-            lm_stats = add_evidence_lm_episode_stats(lm, lm_stats)
+            lm_stats = add_evidence_lm_episode_stats(
+                lm, lm_stats, matched=lm.learning_module_id in matched_lms
+            )
         else:
             lm_stats = add_pose_lm_episode_stats(lm, lm_stats)
         lm_stats = add_policy_episode_stats(lm, lm_stats)
@@ -790,7 +716,7 @@ def add_policy_episode_stats(lm, stats):
     return stats
 
 
-def add_evidence_lm_episode_stats(lm, stats):
+def add_evidence_lm_episode_stats(lm, stats, *, matched: bool):
     last_mlh = lm._get_current_mlh()
 
     stats["most_likely_object"] = last_mlh["graph_id"]
@@ -815,6 +741,50 @@ def add_evidence_lm_episode_stats(lm, stats):
             ),
             4,
         )
+    top_set_rotations = lm.top_set_rotations
+    stats["output_confidence"] = lm.output_confidence
+    stats["top_set_size"] = 0 if top_set_rotations is None else len(top_set_rotations)
+    if matched:
+        stats = _label_matched_lm(stats, "primary_performance", lm, lm.primary_target)
+        stats = _label_matched_lm(
+            stats, "stepwise_performance", lm, lm.stepwise_target_object
+        )
+        if stats["primary_performance"] == "correct":
+            # The hypotheses in the top set could not be told apart for several
+            # steps, so we treat them as poses of a symmetric object and score
+            # the one closest to the target.
+            stats["rotation_error"] = np.round(
+                compute_pose_error(
+                    top_set_rotations.inv(),
+                    Rotation.from_quat(lm.primary_target_rotation_quat),
+                    return_degrees=True,
+                ),
+                4,
+            )
+        elif stats["primary_performance"] == "confused":
+            stats["rotation_error"] = None
+    return stats
+
+
+def _label_matched_lm(stats, performance_type, lm, target_object):
+    """Label an LM that reached the match threshold as correct or confused.
+
+    An LM that was not on the object or has no label keeps its label.
+
+    Args:
+        stats: Statistics dictionary to update.
+        performance_type: performance type index into stats
+        lm: Learning module for which to generate stats.
+        target_object: target (primary or stepwise) object of the LM
+
+    Returns:
+        Updated stats dictionary.
+    """
+    if stats[performance_type] in ["correct_mlh", "confused_mlh"]:
+        if target_object in lm.graph_id_to_target[lm.top_set_graph_id]:
+            stats[performance_type] = "correct"
+        else:
+            stats[performance_type] = "confused"
     return stats
 
 

@@ -58,7 +58,7 @@ class HypothesesDisplacer(Protocol):
         """Displace hypothesis locations using the sensed sensor displacement.
 
         Each hypothesis location is updated by the pose-rotated displacement.
-        Evidence, poses, and possible flags are left unchanged.
+        Evidence and poses are left unchanged.
 
         Args:
             displacement: Displacement of the sensor (in common RF).
@@ -153,7 +153,7 @@ class DefaultHypothesesDisplacer:
             evidence=hypotheses.evidence,
             locations=search_locations,
             poses=hypotheses.poses,
-            possible=hypotheses.possible,
+            ids=hypotheses.ids,
         )
 
     def compute_evidence(
@@ -226,7 +226,7 @@ class DefaultHypothesesDisplacer:
             evidence=evidence,
             locations=search_locations,
             poses=hypotheses.poses,
-            possible=hypotheses.possible,
+            ids=hypotheses.ids,
         ), HypothesisDisplacerTelemetry(mlh_prediction_error=mlh_prediction_error)
 
     def _calculate_evidence_for_new_locations(

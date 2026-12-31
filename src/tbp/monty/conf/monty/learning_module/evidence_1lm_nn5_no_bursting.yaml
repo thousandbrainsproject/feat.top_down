@@ -13,7 +13,5 @@ learning_module_0:
       principal_curvatures_log: ${np.ones:2}
   max_match_distance: 0.01
   x_percent_threshold: 50
-  object_evidence_threshold: 100
-  required_symmetry_evidence: 20
   hypotheses_updater_args:
     max_nneighbors: 5

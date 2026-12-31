@@ -11,7 +11,6 @@ from typing import Protocol
 
 from tbp.monty.experiment.lm_memory import DetectedObject
 from tbp.monty.experiment.primary_target import PrimaryTarget
-from tbp.monty.experiment.recognition_status import RecognitionStatus
 
 __all__ = [
     "ExperimentLearningModule",
@@ -62,6 +61,3 @@ class ExperimentLearningModule(Protocol):
     def fixme_update_ground_truth(self) -> None:
         """Update internal state based on ground truth."""
         ...
-
-    @property
-    def recognition_status(self) -> RecognitionStatus: ...

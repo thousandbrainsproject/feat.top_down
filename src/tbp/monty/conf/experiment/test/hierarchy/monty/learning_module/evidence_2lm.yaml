@@ -11,7 +11,6 @@ learning_module_0:
   max_graph_size: 0.3
   num_model_voxels_per_dim: 200
   max_nodes_per_graph: 2000
-  object_evidence_threshold: 20
 learning_module_1:
   _target_: tbp.monty.frameworks.models.evidence_matching.learning_module.EvidenceGraphLM
   max_match_distance: 0.001

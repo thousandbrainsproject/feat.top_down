@@ -35,8 +35,6 @@ experiment:
             patch:
               hsv: ${np.array:[2, 0.5, 0.5]}
           x_percent_threshold: 20
-          object_evidence_threshold: 100
-          required_symmetry_evidence: 20
           hypotheses_updater_args:
             max_nneighbors: 5
       sensor_modules:
@@ -139,6 +137,7 @@ experiment:
         match_criterion:
           _target_: tbp.monty.experiment.match_criteria.AnyLMsMatch
           count: 1
+          threshold: 0.9
         min_steps: 1100
       - _target_: tbp.monty.experiment.recognition_strategy.ObjectRecognition
         max_steps: 2000

@@ -26,7 +26,6 @@ from tbp.monty.frameworks.models.graph_matching import GraphLM, GraphMemory
 from tbp.monty.frameworks.models.object_model import GraphObjectModel
 from tbp.monty.frameworks.utils.graph_matching_utils import is_in_ranges
 from tbp.monty.frameworks.utils.sensor_processing import point_pair_features
-from tbp.monty.geometry import Rotation
 
 __all__ = ["DisplacementGraphLM", "DisplacementGraphMemory"]
 
@@ -81,106 +80,6 @@ class DisplacementGraphLM(GraphLM):
         ) = self.graph_memory.get_initial_hypotheses()
 
     # ------------------ Getters & Setters ---------------------
-    def get_unique_pose_if_available(self, object_id):
-        """Compute (location, rotation, scale) of object.
-
-        If we are sure about where on the object we are compare the sensed
-        displacements to the observed displacements to calculate the pose, else
-        return None.
-
-        Returns:
-            The pose and scale of the object.
-        """
-        pose_and_scale = None
-        possible_paths = self.get_possible_paths()[object_id]
-
-        # If multiple paths are possible, return None
-        if len(possible_paths) == 1:
-            # TODO H: Do we want to clean up all this first channel stuff
-            # in the old LMs?
-            first_channel = self.buffer.get_first_sensory_input_channel()
-            detected_path = possible_paths[0]
-            # get locations in model RF for nodes (int IDs) in the detected path
-            detected_path_locs = self.graph_memory.get_locations_in_graph(
-                object_id, input_channel=first_channel
-            )[detected_path]
-            # The location in object RF where the sensor is right now will be the last
-            # on in the detected path
-            current_model_loc = detected_path_locs[-1]
-            model_displacements = np.array(
-                [
-                    np.array(detected_path_locs[i + 1] - detected_path_locs[i])
-                    for i in range(len(detected_path_locs) - 1)
-                ]
-            )
-            r_euler, _, r = self.get_object_rotation(
-                sensed_displacements=np.array(
-                    self.buffer.displacements["displacement"][1:]
-                ),
-                model_displacements=model_displacements,
-                get_reverse_r=False,
-            )
-            # If r_euler is not None, we have a unique rotation
-            if r_euler is not None:
-                self.detected_rotation_r = r
-                scale = self.get_object_scale(
-                    np.array(self.buffer.nth_displacement(1)),
-                    model_displacements[0],
-                )
-                pose_and_scale = np.concatenate([current_model_loc, r_euler, [scale]])
-                self.detected_pose = pose_and_scale
-                lm_episode_stats = {
-                    "detected_path": detected_path,
-                    "detected_location_on_model": current_model_loc,
-                    "detected_location_rel_body": self.buffer.current_location(),
-                    "detected_rotation": r_euler,
-                    "detected_rotation_quat": r.as_quat(),
-                    "detected_scale": scale,
-                }
-                self.buffer.add_overall_stats(lm_episode_stats)
-                logger.debug(f"(location, rotation, scale): {pose_and_scale}")
-
-        return pose_and_scale
-
-    def get_object_rotation(
-        self, sensed_displacements, model_displacements, get_reverse_r=False
-    ):
-        """Calculate the rotation between two sets of displacement vectors.
-
-        Args:
-            sensed_displacements: The displacements that were sensed.
-            model_displacements: The displacements in the model that were matched to the
-                sensed displacements.
-            get_reverse_r: Whether to get the rotation that turns the model such that it
-                would produce the sensed_displacements (False) or the rotation needed to
-                turn the sensed_displacements into the model displacements.
-
-        Returns:
-            The rotation in Euler angles, as a matrix, and as a Rotation object.
-        """
-        try:
-            if get_reverse_r:
-                r, _ = Rotation.align_vectors(sensed_displacements, model_displacements)
-            else:
-                r, _ = Rotation.align_vectors(model_displacements, sensed_displacements)
-        except UserWarning:
-            # This can happen if the displacements that were sampled lie in one plane
-            # such that we can not determine the rotation along all three axes.
-            print("could not determine rotation uniquely -> keep moving!")
-            return None, None
-
-        r_euler = np.round(r.as_euler("xyz", degrees=True), 3)
-        r_matrix = r.as_matrix()
-        return r_euler, r_matrix, r
-
-    def get_object_scale(self, sensed_displacement, model_displacement):
-        """Calculate the objects scale given sensed and model displacements.
-
-        Returns:
-            The scale of the object.
-        """
-        return np.linalg.norm(sensed_displacement) / np.linalg.norm(model_displacement)
-
     # ------------------ Logging & Saving ----------------------
 
     # ======================= Private ==========================

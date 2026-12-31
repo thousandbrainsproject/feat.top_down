@@ -11,7 +11,7 @@ defaults:
   - /env_interface: train_cows_large_predefined
   - /env_interface/positioning_procedures_train: getgoodview_viewfinder_patch0
   - /env_interface/transform: gaussianblur_depthto3d_sensor4_256
-  - /termination: any3_min3_max250_tot500
+  - /termination: max250_tot500
   - /logging: silent_info_train
 
 experiment:

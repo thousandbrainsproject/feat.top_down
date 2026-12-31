@@ -17,15 +17,5 @@ learning_module_0:
       # lighting conditions.
       hsv: ${np.array:[2, 0.5, 0.5]}
   x_percent_threshold: 20
-  # object_evidence_threshold sets a minimum threshold on the amount of evidence we have
-  # for the current object in order to converge; while we can also set min_steps
-  # for the experiment, this puts a more stringent requirement that we've had
-  # many steps that have contributed evidence.
-  object_evidence_threshold: 100
-  # Symmetry evidence (indicating possibly symmetry in rotations) increments a lot
-  # after 100 steps and easily reaches the default required evidence. The below
-  # parameter value partially addresses this, altough we note these are temporary
-  # fixes and we intend to implement a more principled approach in the future.
-  required_symmetry_evidence: 20
   hypotheses_updater_args:
     max_nneighbors: 5

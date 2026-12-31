@@ -116,8 +116,6 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
             # Number of steps associated with an individual LM processing data, i.e.
             # can differ across the LMs of a Monty model:
             episode_lm_steps=[],
-            episode_lm_steps_indv_ts=[],
-            episode_symmetry_evidence=[],
             rotation_errors=[],
             run_times=[],
             # Policy stats
@@ -226,6 +224,7 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
             logger_args.matching_steps,
             logger_args.target,
             logger_args.episode_seed,
+            logger_args.matched_lms,
         )
         target_dict = target_data_to_dict(logger_args.target)
         if len(self.lms) == 0:  # first time function is called
@@ -278,12 +277,6 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
             stats["rotation_errors"].append(episode_stats["rotation_error"])
             stats["run_times"].append(episode_stats["time"])
             stats["episode_lm_steps"].append(episode_stats["num_steps"])
-            stats["episode_lm_steps_indv_ts"].append(
-                episode_stats["individual_ts_reached_at_step"]
-            )
-            stats["episode_symmetry_evidence"].append(
-                episode_stats["symmetry_evidence"]
-            )
             stats["monty_steps"].append(episode_steps)
             stats["monty_matching_steps"].append(monty_matching_steps)
             # older LMs don't have prediction error stats
@@ -330,11 +323,6 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
         ]
         episode_re = [
             re for re in stats["rotation_errors"][-len(self.lms) :] if re is not None
-        ]
-        episode_individual_ts_steps = [
-            steps
-            for steps in stats["episode_lm_steps_indv_ts"][-len(self.lms) :]
-            if steps is not None
         ]
         episode_lm_performances = self.performance_encoder.transform(
             stats["episode_lm_performances"][-1]
@@ -439,19 +427,7 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
             "episode/lm_steps": np.max(stats["episode_lm_steps"][-len(self.lms) :]),
             "episode/monty_steps": stats["monty_steps"][-1],
             "episode/monty_matching_steps": stats["monty_matching_steps"][-1],
-            "episode/mean_lm_steps_to_indv_ts": (
-                np.mean(episode_individual_ts_steps)
-                if len(episode_individual_ts_steps) > 0
-                else np.nan
-            ),
             "episode/run_time": np.max(stats["run_times"][-len(self.lms) :]),
-            # Mean symmetry evidence with multiple LMs may be > required evidence
-            # since one LM reaching its terminal condition doesn't mean all others do.
-            "episode/symmetry_evidence": (
-                np.mean(stats["episode_symmetry_evidence"][-len(self.lms) :])
-                if len(stats["episode_symmetry_evidence"][-len(self.lms) :]) > 0
-                else np.nan
-            ),
             "episode/goal_states_attempted": stats["goal_states_attempted"],
             "episode/goal_state_success_rate": stats["goal_state_success_rate"],
             "episode/avg_prediction_error": stats["episode_avg_prediction_error"],
@@ -480,12 +456,6 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
 
         for lm in self.lms:
             lm_stats = self.data["BASIC"][f"{mode}_stats"][episode][lm]
-            overall_stats[f"{lm}/episode/steps_to_individual_ts"] = lm_stats[
-                "individual_ts_reached_at_step"
-            ]
-            overall_stats[f"{lm}/episode/individual_ts_rotation_error"] = lm_stats[
-                "individual_ts_rotation_error"
-            ]
             if "episode_avg_prediction_error" in lm_stats:
                 overall_stats[f"{lm}/episode/avg_prediction_error"] = lm_stats[
                     "episode_avg_prediction_error"
@@ -495,12 +465,6 @@ class BasicGraphMatchingLogger(BaseMontyLogger):
             overall_stats["episode/rotation_error_per_lm"] = wandb.Histogram(episode_re)
             overall_stats["episode/steps_per_lm"] = wandb.Histogram(
                 stats["episode_lm_steps"][-len(self.lms) :]
-            )
-            overall_stats["episode/steps_per_lm_indv_ts"] = wandb.Histogram(
-                episode_individual_ts_steps
-            )
-            overall_stats["episode/symmetry_evidence_per_lm"] = wandb.Histogram(
-                stats["episode_symmetry_evidence"][-len(self.lms) :]
             )
             overall_stats["episode/lm_performances"] = wandb.Histogram(
                 episode_lm_performances
@@ -663,10 +627,10 @@ class SelectiveEvidenceLogger(BasicGraphMatchingLogger):
                     "possible_locations_ls": lm.buffer.stats["possible_locations"][-1],
                     # possible rotations don't change over time so no indexing here
                     "possible_rotations_ls": lm.buffer.stats["possible_rotations"],
-                    # Save possible matches, mlh and symmetry evidence for all steps
+                    # Save possible matches, mlh and persistence count for all steps
                     "possible_matches": lm.buffer.stats["possible_matches"],
                     "current_mlh": lm.buffer.stats["current_mlh"],
-                    "symmetry_evidence": lm.buffer.stats["symmetry_evidence"],
+                    "persistence_count": lm.buffer.stats["persistence_count"],
                 }
             )
             buffer_data[f"LM_{i}"] = lm_dict

@@ -33,7 +33,10 @@ from tbp.monty.frameworks.models.evidence_matching.features_for_matching.selecto
 from tbp.monty.frameworks.models.evidence_matching.graph_memory import (
     EvidenceGraphMemory,
 )
-from tbp.monty.frameworks.models.evidence_matching.hypotheses import Hypotheses
+from tbp.monty.frameworks.models.evidence_matching.hypotheses import (
+    Hypotheses,
+    HypothesisIds,
+)
 from tbp.monty.frameworks.models.evidence_matching.hypotheses_displacer import (
     DefaultHypothesesDisplacer,
 )
@@ -101,18 +104,26 @@ class HypothesesUpdater(AbstractContextManager, Protocol):
     def add_hypotheses(
         self,
         hypotheses: Hypotheses,
-        new_hypotheses: Hypotheses,
+        evidence: npt.NDArray[np.float64],
+        locations: npt.NDArray[np.float64],
+        poses: npt.NDArray[np.float64],
         graph_id: str,
     ) -> Hypotheses:
         """Add hypotheses that the updater did not sample itself.
 
+        The updater creates the hypotheses from the given arrays, e.g. the ones the
+        learning module derives from top-down input. The three arrays have one entry
+        per hypothesis to add.
+
         Args:
             hypotheses: Hypothesis space for the graph.
-            new_hypotheses: Hypotheses to add, e.g. created from top-down input.
+            evidence: Evidence of the hypotheses to add.
+            locations: Locations of the hypotheses to add.
+            poses: Poses of the hypotheses to add.
             graph_id: ID of the graph being updated.
 
         Returns:
-            The hypothesis space with the `new_hypotheses`.
+            The hypothesis space with the added hypotheses.
         """
         ...
 
@@ -216,6 +227,7 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
             feature_evidence_scorer=self._feature_evidence_scorer,
         )
         self._initialized_channels: dict[str, set[str]] = {}
+        self._hypothesis_ids = HypothesisIds()
 
     def __enter__(self) -> Self:
         """Enter context manager, runs before updating the hypotheses.
@@ -304,10 +316,18 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
     def add_hypotheses(
         self,
         hypotheses: Hypotheses,
-        new_hypotheses: Hypotheses,
-        graph_id: str,  # noqa: ARG002
+        evidence: npt.NDArray[np.float64],
+        locations: npt.NDArray[np.float64],
+        poses: npt.NDArray[np.float64],
+        graph_id: str,
     ) -> Hypotheses:
-        return Hypotheses.concatenate([hypotheses, new_hypotheses])
+        added_hypotheses = Hypotheses(
+            evidence=evidence,
+            locations=locations,
+            poses=poses,
+            ids=self._hypothesis_ids.allocate(graph_id, len(evidence)),
+        )
+        return Hypotheses.concatenate([hypotheses, added_hypotheses])
 
     def _initialize_new_channels(
         self,
@@ -347,7 +367,7 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
                     evidence=channel_hyps.evidence + current_mean_evidence,
                     locations=channel_hyps.locations,
                     poses=channel_hyps.poses,
-                    possible=channel_hyps.possible,
+                    ids=channel_hyps.ids,
                 )
             )
             self._initialized_channels[graph_id].add(channel)
@@ -481,12 +501,9 @@ class DefaultHypothesesUpdater(HypothesesUpdater):
             nwmf_stacked.extend(node_feature_evidence)
         evidence = np.array(nwmf_stacked)
 
-        # New hypotheses cannot be possible
-        initial_possible_hyps = np.zeros_like(evidence, dtype=np.bool_)
-
         return Hypotheses(
             evidence=evidence,
             locations=initial_possible_channel_locations,
             poses=initial_possible_channel_rotations,
-            possible=initial_possible_hyps,
+            ids=self._hypothesis_ids.allocate(graph_id, len(evidence)),
         )

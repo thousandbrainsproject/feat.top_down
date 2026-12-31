@@ -62,7 +62,6 @@ experiment:
             patch_1:
               hsv: ${np.array:[0.1, 0.2, 0.2]}
           max_match_distance: 0.0025
-          object_evidence_threshold: 20
           x_percent_threshold: 20
           evidence_threshold_config: all
           max_graph_size: 0.1
@@ -411,13 +410,9 @@ experiment:
     recognition_strategy:
       _target_: tbp.monty.experiment.recognition_strategy.Any
       strategies:
-      - _target_: tbp.monty.experiment.recognition_strategy.TerminalConditions
-        match_criterion:
-          _target_: tbp.monty.experiment.match_criteria.AnyLMsMatch
-          count: 3
-        min_steps: 3
-      - _target_: tbp.monty.experiment.recognition_strategy.ObjectRecognition
+      - _target_: tbp.monty.experiment.recognition_strategy.MaximumSteps
         max_steps: 250
+      - _target_: tbp.monty.experiment.recognition_strategy.MaxTotalSteps
         max_total_steps: 500
     logging:
       python_log_level: INFO

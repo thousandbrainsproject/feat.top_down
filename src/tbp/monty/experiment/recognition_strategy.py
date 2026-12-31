@@ -25,7 +25,6 @@ __all__ = [
     "MaxTotalSteps",
     "MaximumSteps",
     "MinStepsMaxTotalSteps",
-    "MinimumLMs",
     "NaiveScan",
     "ObjectRecognition",
     "RecognitionContext",
@@ -56,8 +55,8 @@ class RecognitionResult:
     is_done: bool = False
     """A terminal condition has been reached."""
 
-    time_out_lms: bool = False
-    """Request to time-out LMs that are not done yet."""
+    matched_lms: frozenset[str] = frozenset()
+    """Ids of the LMs that reached the threshold of a match criterion."""
 
 
 class RecognitionStrategy(Protocol):
@@ -140,9 +139,9 @@ class MinStepsMaxTotalSteps(RecognitionStrategy):
     ) -> RecognitionResult:
         wrapped = self._wrapped(ctx, learning_modules)
         if ctx.step >= self._max_total_steps:
-            result = RecognitionResult(is_done=True, time_out_lms=True)
+            result = RecognitionResult(is_done=True, matched_lms=wrapped.matched_lms)
         elif ctx.matching_steps < self._min_steps:
-            result = RecognitionResult(is_done=False, time_out_lms=wrapped.time_out_lms)
+            result = RecognitionResult(matched_lms=wrapped.matched_lms)
         else:
             result = wrapped
 
@@ -152,17 +151,8 @@ class MinStepsMaxTotalSteps(RecognitionStrategy):
                 ctx.step,
                 ctx.matching_steps,
             )
-            lms = {
-                str(lm.learning_module_id): lm.recognition_status
-                for lm in learning_modules
-            }
             telemeter.info(
-                TelemetryEvent(
-                    kind="TerminalCondition",
-                    model=dict(lms=lms),
-                    ctx=ctx,
-                    result=result,
-                )
+                TelemetryEvent(kind="TerminalCondition", ctx=ctx, result=result)
             )
 
         return result
@@ -195,7 +185,7 @@ class MaxTotalSteps(RecognitionStrategy):
         is_done = ctx.step >= self._max_total_steps
         if is_done:
             logger.info("MaxTotalSteps is done, with step=%d", ctx.step)
-        return RecognitionResult(is_done=is_done, time_out_lms=is_done)
+        return RecognitionResult(is_done=is_done)
 
 
 class MaximumSteps(RecognitionStrategy):
@@ -224,10 +214,7 @@ class MaximumSteps(RecognitionStrategy):
         learning_modules: Sequence[LearningModule],  # noqa: ARG002
     ) -> RecognitionResult:
         is_done = ctx.matching_steps >= self._max_steps
-        result = RecognitionResult(
-            is_done=is_done,
-            time_out_lms=is_done,
-        )
+        result = RecognitionResult(is_done=is_done)
         if result.is_done:
             logger.info(
                 "MaximumSteps is done, with ctx.matching_steps=%d",
@@ -255,51 +242,15 @@ class MatchCriterion(RecognitionStrategy):
         ctx: RecognitionContext,  # noqa: ARG002
         learning_modules: Sequence[LearningModule],
     ) -> RecognitionResult:
-        terminal_states: dict[str, str | None] = {
-            lm.learning_module_id: lm.terminal_state for lm in learning_modules
+        confidences: dict[str, float] = {
+            lm.learning_module_id: lm.output_confidence for lm in learning_modules
         }
-        is_done = self._criterion(terminal_states)
+        is_done = self._criterion(confidences)
         if is_done:
-            logger.info(
-                "MatchCriterion is done, with terminal_states=%s",
-                terminal_states,
-            )
-        return RecognitionResult(is_done=is_done, time_out_lms=is_done)
-
-
-class MinimumLMs(RecognitionStrategy):
-    """`min_lms` have reached a conclusion."""
-
-    _min_lms: int
-    """The minimum number of LMs that must reach a conclusion."""
-
-    def __init__(self: Self, min_lms: int) -> None:
-        """Initialize the strategy.
-
-        Args:
-            min_lms: The number of Learning Modules that must reach a conclusion for
-                the strategy to be satisfied.
-
-        Raises:
-            ValueError: If `min_lms` is not positive.
-        """
-        if min_lms <= 0:
-            raise ValueError("min_lms must be positive")
-
-        self._min_lms = min_lms
-
-    def __call__(
-        self: Self,
-        ctx: RecognitionContext,  # noqa: ARG002
-        learning_modules: Sequence[LearningModule],
-    ) -> RecognitionResult:
-        num_matched = sum(
-            1 for lm in learning_modules if lm.recognition_status.conclusion is not None
+            logger.info("MatchCriterion is done, with confidences=%s", confidences)
+        return RecognitionResult(
+            is_done=is_done, matched_lms=self._criterion.matched_lms(confidences)
         )
-        is_done = num_matched >= self._min_lms
-        if is_done:
-            logger.info("MinimumLMs is done, with num_matched=%d", num_matched)
-        return RecognitionResult(is_done=is_done)
 
 
 class NaiveScan(RecognitionStrategy):
@@ -377,13 +328,13 @@ class ObjectRecognition(RecognitionStrategy):
         learning_modules: Sequence[LearningModule],  # noqa: ARG002
     ) -> RecognitionResult:
         if ctx.matching_steps >= self._max_steps:
-            result = RecognitionResult(is_done=True, time_out_lms=True)
+            result = RecognitionResult(is_done=True)
             logger.info(
                 "ObjectRecognition is done, with ctx.matching_steps=%d",
                 ctx.matching_steps,
             )
         elif ctx.step >= self._max_total_steps:
-            result = RecognitionResult(is_done=True, time_out_lms=True)
+            result = RecognitionResult(is_done=True)
             logger.info("ObjectRecognition is done, with step=%d", ctx.step)
         else:
             result = RecognitionResult()
@@ -391,21 +342,10 @@ class ObjectRecognition(RecognitionStrategy):
 
 
 class TerminalConditions(RecognitionStrategy):
-    """The learning modules reach a terminal state after `min_steps` matching steps.
+    """The learning modules meet the match criterion after `min_steps` matching steps.
 
-    Terminal conditions include:
-    - all learning modules have reached "no_match"
-    - the configured `match_criterion` is satisfied by the learning modules that
-      have reached "match"
-
-    Nothing is checked until `matching_steps > min_steps`. After that, each call
-    also asks every learning module to update its terminal condition.
-
-    Note:
-        In the future we may want to allow ending an episode when all states are
-        either match or no_match. Right now, the match lms will have to convince the
-        no_match lms of their detected object and pose for the episode to end which
-        may be more difficult if not all LMs know about all objects.
+    The configured `match_criterion` is checked against the output confidences of
+    the learning modules. Nothing is checked until `matching_steps > min_steps`.
     """
 
     _match_criterion: Criterion
@@ -436,39 +376,31 @@ class TerminalConditions(RecognitionStrategy):
         ctx: RecognitionContext,
         learning_modules: Sequence[LearningModule],
     ) -> RecognitionResult:
+        # We report the matched LMs on every call, also when we do not check the
+        # criterion. The episode can end at a step limit, and the LMs that reached
+        # the threshold by then still count as matched.
+        confidences: dict[str, float] = {
+            lm.learning_module_id: lm.output_confidence for lm in learning_modules
+        }
+        matched_lms = self._match_criterion.matched_lms(confidences)
+
         any_lms_updated = any(
             lm.buffer.get_last_obs_processed() for lm in learning_modules
         )
         if not any_lms_updated:
-            return RecognitionResult()
+            return RecognitionResult(matched_lms=matched_lms)
 
         # No need to check pose consensus if we haven't moved min steps yet.
         if ctx.matching_steps <= self._min_steps:
-            return RecognitionResult()
+            return RecognitionResult(matched_lms=matched_lms)
 
-        # Check if all LMs have no match (for example in the first episode when
-        # we have no objects in memory yet). If that is the case there is no need to
-        # take max_steps or to spend time updating the lms terminal conditions. We could
-        # also reset the hypotheses of the no_match LMs to give them another chance to
-        # recover.
-        if all(lm.terminal_state == "no_match" for lm in learning_modules):
-            return RecognitionResult(is_done=True, time_out_lms=True)
+        logger.debug("Output confidences: %s", confidences)
 
-        # Check if LMs satisfy the match criterion
-        # TODO: we may also want to count no_match as done.
-        terminal_states: dict[str, str | None] = {}
-        for lm in learning_modules:
-            lm.update_terminal_condition()
-            logger.debug(
-                f"{lm.learning_module_id} has terminal state: {lm.terminal_state}"
-            )
-            terminal_states[lm.learning_module_id] = lm.terminal_state
-
-        if self._match_criterion(terminal_states):
+        if self._match_criterion(confidences):
             logger.info("\n\nMONTY DETECTED MATCH\n\n")
-            return RecognitionResult(is_done=True, time_out_lms=True)
+            return RecognitionResult(is_done=True, matched_lms=matched_lms)
 
-        return RecognitionResult()
+        return RecognitionResult(matched_lms=matched_lms)
 
 
 class Any(RecognitionStrategy):
@@ -504,7 +436,7 @@ class Any(RecognitionStrategy):
             rr = strategy(ctx, learning_modules)
             result = RecognitionResult(
                 is_done=result.is_done or rr.is_done,
-                time_out_lms=result.time_out_lms or rr.time_out_lms,
+                matched_lms=result.matched_lms | rr.matched_lms,
             )
             if result.is_done:
                 break

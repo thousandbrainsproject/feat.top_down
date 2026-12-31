@@ -60,8 +60,8 @@ class MontyForNoResetEvidenceGraphMatching(MontyForEvidenceGraphMatching):
         # Track whether `reset` has been called at least once.
         # There are two separate issues this helps avoid:
         #
-        # 1. Some internal variables in SMs and LMs (e.g., `stepwise_targets_list`,
-        #    `terminal_state`) are not initialized
+        # 1. Some internal variables in SMs and LMs (e.g., `stepwise_targets_list`)
+        #    are not initialized
         #    in `__init__`, but only inside `reset`. Ideally, these should be
         #    initialized once in `__init__` and reset in `reset`, but fixing
         #    this would require changes across multiple classes.
@@ -90,9 +90,6 @@ class MontyForNoResetEvidenceGraphMatching(MontyForEvidenceGraphMatching):
             self._super_reset_called = True
             return super().reset()
 
-        # reset terminal state
-        self._reset_terminal_states()
-
         # reset LMs and SMs buffers to save memory
         self._reset_modules_buffers()
 
@@ -111,10 +108,6 @@ class MontyForNoResetEvidenceGraphMatching(MontyForEvidenceGraphMatching):
         for lm in self.learning_modules:
             lm.primary_target = primary_target.object_name
             lm.primary_target_rotation_quat = primary_target.quat_rotation
-
-    def _reset_terminal_states(self):
-        for lm in self.learning_modules:
-            lm.set_individual_ts(None)
 
     def _reset_modules_buffers(self) -> None:
         """Resets buffers for LMs and SMs.
